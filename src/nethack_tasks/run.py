@@ -39,7 +39,12 @@ def run_episode(task_name: str, seed: int, sample: int, args: argparse.Namespace
     if args.keyboard != "task":
         task = dataclasses.replace(task, keyboard=args.keyboard)
     env = TaskEnv(task)
-    agent = make_agent(args.agent, seed * 1000 + sample, args)
+    if args.agent == "oracle":
+        from .oracles import ORACLES
+
+        agent = ORACLES[task_name](seed * 1000 + sample)
+    else:
+        agent = make_agent(args.agent, seed * 1000 + sample, args)
     env.reset(seed)
     agent.start(env, args.hint_level, args.cheat)
     t0 = time.time()

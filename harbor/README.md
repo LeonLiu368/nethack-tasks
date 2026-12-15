@@ -53,12 +53,29 @@ that already has the deps and pin them in task.toml:
 uv run nh-harbor --tasks all --seeds 0:2 --image-prefix nh-local/ --base <base-image-with-deps>
 ```
 
-## Smoke results (15 Dec 2026, Docker, 2 seeds per task)
+## Oracles: every task is solvable
+
+`oracles.py` has a scripted oracle per task. `nh-harbor` keeps a seed only if its oracle wins
+(pass AND evidence): a "verified solvable" filter. `solution/solve.sh` = that oracle's keys.
+
+| Task | Oracle | Solve rate (seeds 1000-1099) |
+|---|---|---|
+| key_door | walk to key, `,`, stand next to door, `a`, walk to `>` | 100% |
+| lava_potion | quaff potion, walk over lava | 100% |
+| lava_ring | put on ring, walk over lava | 100% |
+| corridor_battle | hold a corridor square, `F`+dir each monster, then `>` | 85% |
+| river_boulder | fill the cheapest crossing with pushed boulders, explore east | 77% |
+
+```bash
+uv run python -m nethack_tasks.oracles --tasks all --seeds 1000:100
+```
+
+## Harbor results (15 Dec 2026, Docker, seeds 1000-1004 verified)
 
 | Agent | Tasks | Reward |
 |---|---|---|
-| `nop` (no-op) | all 10 | 0/10 |
-| `oracle` | 4 lava tasks | 4/4 |
+| `oracle` | 25 (5 tasks x 5 seeds) | 25/25 |
+| `nop` (no-op) | 25 | 0/25 |
 
 ## To evals-viewer
 
@@ -68,13 +85,16 @@ evals-viewer add harbor experiments/nethack-tasks --jobs jobs/nop --tasks harbor
 evals-viewer check
 ```
 
-Tested locally: imports cleanly. Before publishing (the site is public), drop `solution/` and
-`tests/config.json` (the seed), or publish only seeds that are never used for scoring.
+Published as `experiments/nethack-skills` (branch `add-nethack-tasks` in evals-viewer).
+The site is public, so seeds 1000-1004 are **public dev seeds** (solutions visible).
+Score models on unpublished seeds only. Export without `--image-prefix` for publishing,
+so task.toml does not point at local images.
 
 ## Known gaps
 
-- Oracles still missing for `key_door`, `corridor_battle`, `river_boulder`.
 - `key_door`: the Rogue starts with a lock pick, a second way through the door. The
-  key-pickup evidence check catches it (pass=1, evidence=0 → reward 0).
+  key-pickup evidence check catches it (pass=1, evidence=0 -> reward 0).
+- Verified-solvable filtering drops ~15% (corridor) and ~23% (river) of seeds; some may be
+  solvable by a better oracle, so the kept set is slightly easier than the full distribution.
 - Interface differs from `nh-run` (shell commands, not one reply per turn), so scores
   are not directly comparable between the two harnesses.

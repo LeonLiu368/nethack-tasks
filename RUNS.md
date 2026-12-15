@@ -24,15 +24,14 @@ interesting tasks → R2 → R3 → R4. R5 (training) comes later.
 
 ```bash
 uv run nh-run --agent constant --tasks all --seeds 1000:5 --out results/smoke.jsonl
-uv run nh-run --agent oracle --tasks lava_potion,lava_ring --seeds 1000:5 --out results/smoke.jsonl
+uv run nh-run --agent oracle --tasks all --seeds 1000:5 --out results/smoke.jsonl
 uv run nh-run --agent llm --model <id> --tasks all --seeds 1000:1 --workers 1 --verbose --out results/smoke.jsonl
 uv run nh-analyze results/smoke.jsonl
 ```
 
-**Gap:** oracles exist only for `lava_potion` and `lava_ring`. Still needed:
-- `key_door`: walk to the key, pick it up, walk to the door, press `a`, walk to `>`
-- `corridor_battle`: retreat into the corridor, wait, attack each arrival
-- `river_boulder`: push a boulder into the water, then cross (harder: Sokoban-like)
+Oracles now exist for all five tasks (`oracles.py`). Solve rate on seeds 1000-1099: 100% for
+`key_door`, `lava_potion`, `lava_ring`; 85% `corridor_battle`; 77% `river_boulder`. Harbor exports
+keep only oracle-solved seeds ("verified solvable"); see [harbor/README.md](harbor/README.md).
 
 ## R2 Hint ladder: generic first
 

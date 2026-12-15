@@ -9,7 +9,7 @@ tasks.py stays the single source of truth. Each folder:
   instruction.md         goal + how to use `nh` (+ hints if --hint-level > 0)
   environment/           Dockerfile, the game package, seed (root-only in the image)
   tests/                 test.sh + config.json (task, seed) -> replay + reward.json
-  solution/solve.sh      oracle key sequence (lava tasks only, for now)
+  solution/solve.sh      oracle key sequence (oracles.py); only oracle-solved seeds are exported
 """
 
 from __future__ import annotations
@@ -21,12 +21,13 @@ import subprocess
 import textwrap
 from pathlib import Path
 
-from .agents import OracleAgent
+import shlex
+
+from .oracles import solve as oracle_solve
 from .env import TaskEnv
 from .tasks import TASKS
 
 PKG_DIR = Path(__file__).parent
-ORACLE_TASKS = {"lava_potion", "lava_ring"}
 # Copied into each image: the engine and verifier only need these.
 PKG_FILES = ["__init__.py", "env.py", "tasks.py", "engine.py", "daemon.py", "verify.py"]
 
@@ -165,24 +166,9 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
         """)
 
 
-def oracle_keys(task_name: str, seed: int) -> list[str]:
-    env = TaskEnv(TASKS[task_name])
-    env.reset(seed)
-    agent = OracleAgent(seed)
-    agent.start(env, 0, False)
-    result = None
-    while result is None or not result.done:
-        for k in agent.act(env):
-            result = env.step_key(k)
-            if result.done:
-                break
-    if not result.passed:
-        return []
-    return env.log.keys
-
-
 def write_task(out: Path, task_name: str, seed: int, hint_level: int,
-               image_prefix: str | None = None, base: str | None = None) -> Path:
+               image_prefix: str | None = None, base: str | None = None,
+               solution: list[str] | None = None) -> Path:
     task = TASKS[task_name]
     name = f"{task_name}-s{seed}" + (f"-h{hint_level}" if hint_level else "")
     d = out / name
@@ -209,10 +195,10 @@ def write_task(out: Path, task_name: str, seed: int, hint_level: int,
     (d / "tests" / "config.json").write_text(cfg)
     (d / "tests" / "test.sh").chmod(0o755)
 
-    if task_name in ORACLE_TASKS and (keys := oracle_keys(task_name, seed)):
+    if solution:
         (d / "solution").mkdir()
-        args = " ".join(k if len(k) > 1 else f"'{k}'" for k in keys)
-        solve = f"#!/bin/bash\n# Oracle: use the item, then walk over the lava.\nnh {args}\n"
+        solve = ("#!/bin/bash\n# Oracle key sequence (oracles.py), replayed through nh.\n"
+                 f"nh {' '.join(shlex.quote(k) for k in solution)}\n")
         (d / "solution" / "solve.sh").write_text(solve)
         (d / "solution" / "solve.sh").chmod(0o755)
 
@@ -236,13 +222,26 @@ def main() -> int:
     p.add_argument("--image-prefix", help="build each task image locally as <prefix><task>-s<seed> "
                    "and set it as docker_image in task.toml (e.g. nh-local/)")
     p.add_argument("--base", help="base image for --image-prefix builds (default python:3.13-slim)")
+    p.add_argument("--keep-unsolved", action="store_true",
+                   help="also export seeds the oracle cannot solve (default: skip them)")
     a = p.parse_args()
     start, count = map(int, a.seeds.split(":"))
     a.out.mkdir(parents=True, exist_ok=True)
+    report = {}
     for t in pick_tasks(a.tasks):
-        for s in range(start, start + count):
-            d = write_task(a.out, t, s, a.hint_level, a.image_prefix, a.base)
-            print(d, "(+oracle)" if (d / "solution").exists() else "")
+        kept, tried, s = 0, 0, start
+        # "Verified solvable": keep only seeds the oracle beats (pass AND evidence).
+        while kept < count and tried < count * 5:
+            tried += 1
+            keys = oracle_solve(t, s)
+            if keys or a.keep_unsolved:
+                d = write_task(a.out, t, s, a.hint_level, a.image_prefix, a.base, keys)
+                kept += 1
+                print(d, "(+oracle)" if keys else "(no oracle solution)")
+            s += 1
+        report[t] = {"kept": kept, "tried": tried}
+    print("seeds kept / tried (oracle-verified):",
+          {t: f"{r['kept']}/{r['tried']}" for t, r in report.items()})
     return 0
 
 
