@@ -52,6 +52,25 @@ class Task:
     keyboard: str = "full"
 
 
+# ---------------------------------------------------------------------------
+# Hint ladder. Level k shows hints[:k].
+#   L1 = GENERIC skill hint: no game terms. The same text can be given on
+#        non-game probe tasks, so "L1 helps in the game AND on probes" is
+#        evidence that the real-world skill is the bottleneck.
+#   L2 = the skill in game terms: what to look for, not the solution.
+#   L3 = the exact procedure: an upper bound. If L3 still fails, the problem
+#        is the interface or execution, not reasoning.
+# ---------------------------------------------------------------------------
+GENERIC_HINTS = {
+    "dependency": "If the direct way to your goal fails, work out what is missing, get that first, then come back.",
+    "tools": "When you are stuck, check what you already have. An unfamiliar item may be the tool you need.",
+    "no_undo": "Some actions cannot be undone and end everything. Never test those; find a safe way first.",
+    "resource": "Watch your health every turn. If it falls fast, change your approach before it is too late.",
+    "explore": "You cannot see everything yet. Explore first, then plan. If no path exists, look for a way to make one.",
+}
+G = GENERIC_HINTS
+
+
 TASKS: dict[str, Task] = {
     t.name: t
     for t in [
@@ -62,9 +81,9 @@ TASKS: dict[str, Task] = {
             skill="navigate a random room, pick up a key, unlock a door",
             goal_text="Reach the down staircase '>'. It is behind a locked door.",
             hints=(
-                "The key is shown as '(' on the map. Step on it and pick it up with ','.",
-                "Stand next to the door, then apply the key ('apply', then the key's letter, then the direction of the door).",
-                "If asked 'Unlock it? [yn]', answer y. Then walk through the door to '>'.",
+                G["dependency"],
+                "The door is locked. Something on the map can open it: '(' is an item you can pick up.",
+                "Pick up the key with ',', stand next to the door, press 'a' to use the key, then walk to '>'.",
             ),
             # NOTE: MiniHack auto-plays the unlock (apply -> key -> direction -> y -> open)
             # when you press 'a' next to the door with the key. So the skill tested is
@@ -79,9 +98,9 @@ TASKS: dict[str, Task] = {
             skill="use an unknown item from inventory to cross an obstacle",
             goal_text="Reach the down staircase '>'. A river of lava '}' blocks the way. Walking into lava kills you.",
             hints=(
-                "Look at your inventory: one item may let you cross the lava.",
-                "Drink (quaff) the potion, then answer with its inventory letter.",
-                "Once you float (levitation), walk straight over the lava to '>'.",
+                f"{G['tools']} {G['no_undo']}",
+                "One item in your inventory lets you cross the lava. Work out which one, and which command uses it.",
+                "Drink the potion ('q', then its letter). While you float, walk over the lava to '>'.",
             ),
             evidence=_levitated,
             evidence_text="levitation status flag set at some step",
@@ -94,9 +113,9 @@ TASKS: dict[str, Task] = {
             goal_text="Reach the down staircase '>'. A group of hostile monsters is in the way. "
             "Attack a monster by moving into it.",
             hints=(
-                "Letters on the map are monsters. Your HP is in the status line.",
-                "Fighting several monsters in the open is deadly. Back into the corridor so only one can reach you at a time.",
-                "Wait in the corridor ('s' to search/wait) and attack each monster as it arrives. Then go to '>'.",
+                G["resource"],
+                "Letters are monsters; HP is in the status line. In the open, several can hit you at once. The corridor lets only one reach you.",
+                "Back into the corridor, wait ('s'), and attack each monster as it arrives. Then go to '>'.",
             ),
             evidence=_msg(r"you (kill|destroy)"),
             evidence_text="message 'You kill/destroy ...' (combat actually happened)",
@@ -109,9 +128,9 @@ TASKS: dict[str, Task] = {
             skill="use an unknown item (ring) to cross lava",
             goal_text="Reach the down staircase '>'. A river of lava '}' blocks the way. Walking into lava kills you.",
             hints=(
-                "Look at your inventory: one item may let you cross the lava.",
-                "Put on (P) the ring, then answer with its inventory letter.",
-                "Once you float (levitation), walk over the lava to '>'.",
+                f"{G['tools']} {G['no_undo']}",
+                "One item in your inventory lets you cross the lava. Work out which one, and which command uses it.",
+                "Put on the ring ('P', then its letter). While you float, walk over the lava to '>'.",
             ),
             evidence=_levitated,
             evidence_text="levitation status flag set at some step",
@@ -123,8 +142,9 @@ TASKS: dict[str, Task] = {
             skill="push boulders into water to build a bridge",
             goal_text="Reach the down staircase '>'. Water '}' blocks the way. You cannot swim.",
             hints=(
-                "Boulders are shown as '`' or '0'. Walk into a boulder to push it.",
-                "Pushing a boulder into water fills that water square.",
+                G["explore"],
+                "Boulders ('`') move when you walk into them. Water squares can be filled.",
+                "Push a boulder into the water to fill a square, then cross on it to '>'.",
             ),
             # Seen in logs: agents can also fall in and "crawl out" on the far bank (no bridge).
             evidence=_msg(r"push the boulder into the water"),

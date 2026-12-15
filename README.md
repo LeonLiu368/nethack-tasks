@@ -89,4 +89,5 @@ src/nethack_tasks/run.py      runs episodes -> results/*.jsonl
 src/nethack_tasks/analyze.py  pass rate, 95% CI, passes without evidence, pass@k
 reproduce.sh                  reruns everything
 SKILLS.md                     real-world skills each task measures, and why
+RUNS.md                       run plan: smoke checks, benchmark, hint ladder, cheat tests, cost
 ```
