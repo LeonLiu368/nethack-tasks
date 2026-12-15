@@ -1,0 +1,181 @@
+"""Thin wrapper over a MiniHack env: seeding, text rendering, key input, logging, pass check."""
+
+from __future__ import annotations
+
+import warnings
+from dataclasses import dataclass
+
+warnings.filterwarnings("ignore", message=".*pkg_resources.*")
+warnings.filterwarnings("ignore", message=".*smooth quitting.*")
+
+import gymnasium as gym  # noqa: E402
+import minihack  # noqa: E402,F401  (registers MiniHack envs)
+from nle import nethack as nh  # noqa: E402
+
+from minihack.envs import keyroom  # noqa: E402
+from nle.nethack import Command  # noqa: E402
+
+from .tasks import EpisodeLog, Task  # noqa: E402
+
+
+def _bounded_keydoor_step(self, action: int):
+    """Copy of MiniHackKeyDoor.step with the `while True` door-opening loop bounded.
+
+    The original loops forever if the unlock fails and the door stays locked.
+    """
+    if self.actions[action] == Command.APPLY:
+        key_key = self.key_in_inventory("key")
+        if key_key is not None:
+            dir_key = self.get_object_direction("closed door")
+            if dir_key is not None:
+                self.nethack.step(Command.APPLY)
+                self.nethack.step(ord(key_key))
+                self.nethack.step(dir_key)
+                obs, done = self.nethack.step(ord("y"))
+                obs, done = self._perform_known_steps(obs, done, exceptions=True)
+                for _ in range(20):
+                    obs, done = self.nethack.step(dir_key)
+                    obs, done = self._perform_known_steps(obs, done, exceptions=True)
+                    if done or self.get_object_direction("closed door", obs) is None:
+                        break
+    return super(keyroom.MiniHackKeyDoor, self).step(action)
+
+
+keyroom.MiniHackKeyDoor.step = _bounded_keydoor_step
+
+OBS_KEYS = ("tty_chars", "chars", "message", "inv_strs", "inv_letters", "blstats")
+
+# Human-readable names for the most used keys (others get NetHack's command name).
+KEY_NAMES = {
+    "k": "move north", "j": "move south", "h": "move west", "l": "move east",
+    "y": "move north-west", "u": "move north-east", "b": "move south-west", "n": "move south-east",
+    ",": "pick up", "q": "quaff (drink)", "a": "apply (use a tool)", "P": "put on (ring/amulet)",
+    "R": "remove (ring/amulet)", "w": "wield", "W": "wear", "t": "throw", "f": "fire", "r": "read",
+    "z": "zap wand", "e": "eat", "s": "search", ".": "wait", "o": "open door", "c": "close door",
+    "F": "fight (+direction)", "i": "show inventory", "\x1b": "ESC (cancel)", "\r": "ENTER",
+    "K": "run north", "J": "run south", "H": "run west", "L": "run east",
+    "Y": "run north-west", "U": "run north-east", "B": "run south-west", "N": "run south-east",
+    "<": "go up stairs", ">": "go down stairs", "#": "extended command (type name, then ENTER)",
+    **{str(d): f"digit {d} (count prefix)" for d in range(10)},
+}
+# Sent by the model as words, since they are not printable.
+SPECIAL_KEYS = {"ESC": "\x1b", "ENTER": "\r"}
+
+# "Full keyboard": every single-key NetHack command, minus ones that break the episode
+# (S=save, !=shell, O=options) or make navigation free (_=travel auto-paths to '>').
+EXCLUDED = set("S!O_")
+
+
+def full_keyboard():
+    seen = {}
+    for a in nh.ACTIONS:
+        v = int(a)
+        if v in seen or chr(v) in EXCLUDED:
+            continue
+        if 32 < v < 127 or v in (13, 27):
+            seen[v] = a
+    return tuple(seen.values())
+
+
+@dataclass
+class StepResult:
+    done: bool
+    passed: bool
+    end_status: str
+
+
+class TaskEnv:
+    def __init__(self, task: Task):
+        self.task = task
+        kwargs = {"observation_keys": OBS_KEYS}
+        if task.max_steps is not None:
+            kwargs["max_episode_steps"] = task.max_steps
+        self.env = gym.make(task.env_id, **kwargs)
+        u = self.env.unwrapped
+        if task.keyboard == "full":
+            # Set after construction: some MiniHack envs (lava, levitate) ignore actions=.
+            u.actions = full_keyboard()
+            u.action_space = gym.spaces.Discrete(len(u.actions))
+            self.env.action_space = u.action_space
+        # NLE actions are ASCII codes. One key can mean several things
+        # (e.g. 'f' = fire, but also "inventory item f" when the game asks a question).
+        self.key_to_index = {chr(int(a)): i for i, a in enumerate(u.actions)}
+        self.max_steps = u._max_episode_steps
+        self.obs = None
+        self.log = EpisodeLog()
+        self.steps = 0
+
+    # ---------------- episode control ----------------
+    def reset(self, seed: int):
+        # Same seed -> same dungeon layout and same random events.
+        self.env.unwrapped.seed(core=seed, disp=seed, reseed=False)
+        self.obs, _ = self.env.reset()
+        self.log = EpisodeLog()
+        self.steps = 0
+        self._record()
+        return self.render()
+
+    def step_key(self, key: str) -> StepResult:
+        """Send one keystroke. Unknown keys are ignored but still cost a step budget slot."""
+        self.log.keys.append(key)
+        self.steps += 1
+        idx = self.key_to_index.get(SPECIAL_KEYS.get(key, key))
+        if idx is None:
+            # Invalid key: count it as a wasted turn so spamming bad keys is not free.
+            truncated = self.steps >= self.max_steps
+            self.log.messages.append(f"[harness] key {key!r} is not allowed")
+            return StepResult(truncated, False, "TRUNCATED" if truncated else "RUNNING")
+        self.obs, _, term, trunc, info = self.env.step(idx)
+        self._record()
+        status = info.get("end_status")
+        status_name = getattr(status, "name", str(status))
+        passed = status_name == "TASK_SUCCESSFUL"
+        return StepResult(bool(term or trunc), passed, status_name)
+
+    def evidence(self) -> bool | None:
+        return None if self.task.evidence is None else bool(self.task.evidence(self.log))
+
+    # ---------------- observation ----------------
+    def _record(self):
+        msg = self._message()
+        if msg:
+            self.log.messages.append(msg)
+        self.log.conditions.append(int(self.obs["blstats"][nh.NLE_BL_CONDITION]))
+
+    def _message(self) -> str:
+        return bytes(self.obs["message"]).decode("latin1").rstrip("\x00").strip()
+
+    def inventory(self) -> list[str]:
+        out = []
+        for letter, s in zip(self.obs["inv_letters"], self.obs["inv_strs"]):
+            if letter == 0:
+                continue
+            out.append(f"{chr(letter)} - {bytes(s).decode('latin1').rstrip(chr(0)).strip()}")
+        return out
+
+    def screen(self) -> str:
+        rows = bytes(self.obs["tty_chars"].reshape(-1)).decode("latin1")
+        lines = [rows[i : i + 80].rstrip() for i in range(0, len(rows), 80)]
+        # drop the empty rows but keep the layout of non-empty ones
+        return "\n".join(line for line in lines if line.strip())
+
+    def render(self) -> str:
+        """The text the model sees each turn."""
+        inv = "\n".join(self.inventory()) or "(empty)"
+        return (
+            f"SCREEN (step {self.steps}/{self.max_steps}):\n{self.screen()}\n\n"
+            f"MESSAGE: {self._message() or '(none)'}\n\n"
+            f"INVENTORY:\n{inv}"
+        )
+
+    def key_help(self) -> str:
+        u = self.env.unwrapped
+        names = {v: k for k, v in SPECIAL_KEYS.items()}
+        parts = []
+        for k, i in self.key_to_index.items():
+            label = KEY_NAMES.get(k) or u.actions[i].name.lower()
+            parts.append(f"{names.get(k, k)} = {label}")
+        return "\n".join("  " + "; ".join(parts[i : i + 6]) for i in range(0, len(parts), 6))
+
+    def close(self):
+        self.env.close()
