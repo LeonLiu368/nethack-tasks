@@ -1,7 +1,10 @@
 # Copy an Eval run's Harbor job folders (results, trajectories, key logs) to the `results`
-# branch of this (private) repo, under runs/<run id>/. Artifacts expire; the branch does not,
-# and from there `evals-viewer add harbor --jobs runs/<id>/<job>` can publish them.
-# Runs after every Eval run; start it by hand with a run id to save an older run.
+# branch, under runs/<run id>/. Artifacts expire; the branch does not, and from there
+# `evals-viewer add harbor --jobs runs/<id>/<job>` can publish them.
+#
+# Eval runs now save themselves at the end. This workflow is the backstop: it runs after every
+# Eval run and does nothing if runs/<id>/ is already there, and it saves an older run by hand
+# (give its run id). Scoring-seed runs upload only sealed artifacts, so there is nothing to save.
 name: Save results
 
 on:
@@ -21,7 +24,7 @@ permissions:
 
 # No concurrency group: GitHub keeps only one pending run per group and cancels the rest,
 # which drops saves when several Eval runs finish together. Each run writes its own
-# runs/<id>/ folder, so parallel saves only race on the push, which retries below.
+# runs/<id>/ folder, so parallel saves only race on the push, which the script retries.
 
 jobs:
   save:
@@ -32,32 +35,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - id: have
+        name: Already saved?
+        if: github.event_name == 'workflow_run'
+        run: |
+          if git fetch -q origin results 2>/dev/null && git cat-file -e "FETCH_HEAD:runs/$RUN_ID" 2>/dev/null; then
+            echo "runs/$RUN_ID is already on the results branch"; echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v4
+        if: steps.have.outputs.skip != 'true'
         with:
           run-id: ${{ env.RUN_ID }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           pattern: jobs-*
-          path: incoming
+          path: ${{ runner.temp }}/incoming
           merge-multiple: true
       - name: Commit to the results branch
-        run: |
-          if [ -z "$(ls -A incoming 2>/dev/null)" ]; then echo "no job folders in run $RUN_ID"; exit 0; fi
-          mv incoming "$RUNNER_TEMP/incoming"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if git ls-remote --exit-code --heads origin results >/dev/null; then
-            git fetch -q origin results && git checkout -q -B results origin/results
-          else
-            git checkout -q --orphan results && git rm -rq --cached . && git clean -fdq
-          fi
-          dest="runs/$RUN_ID"
-          rm -rf "$dest" && mkdir -p "$dest"
-          cp -r "$RUNNER_TEMP/incoming"/. "$dest"/
-          git add runs
-          git commit -qm "results: eval run $RUN_ID" || { echo "nothing new"; exit 0; }
-          for i in $(seq 1 12); do
-            git push -q origin results && exit 0
-            sleep $((RANDOM % 20 + 5))
-            git fetch -q origin results && git rebase -q origin/results
-          done
-          exit 1
+        if: steps.have.outputs.skip != 'true'
+        run: .github/scripts/save-results.sh "$RUN_ID" "$RUNNER_TEMP/incoming"

@@ -3,6 +3,7 @@
   uv run nh-eval run --run controls                                  # oracle + no-op, no key
   uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash  # 9 tasks x 1 seed
   uv run nh-eval summary jobs/                                       # table of results
+  uv run nh-eval plan --run smoke --models a,b --hint-levels 0,1     # GitHub job matrix
 
 Run types (seed ranges below). "all" = 9 tasks
 (5 easy + 4 hard); --tasks easy / hard / train / heldout / a,b,c narrows it:
@@ -73,7 +74,8 @@ def cmd_run(a) -> int:
     if a.run != "controls" and not os.environ.get(a.api_key_env):
         sys.exit(f"set {a.api_key_env} (the provider key) in the environment; never hard-code it")
 
-    tasks_dir = Path(a.tasks_dir) / f"tasks-{a.run}-{slug(p['tasks'])}"
+    tag = a.job_label or slug(p["tasks"])
+    tasks_dir = Path(a.tasks_dir) / f"tasks-{a.run}-{tag}"
     if tasks_dir.exists():
         shutil.rmtree(tasks_dir)
     export = [sys.executable, "-m", "nethack_tasks.harbor_export", "--tasks", p["tasks"],
@@ -87,10 +89,11 @@ def cmd_run(a) -> int:
               "-n", str(a.n_concurrent), "-y"]
     if a.run == "controls":
         for agent in ("oracle", "nop"):
-            sh(common + ["-a", agent, "--job-name", f"controls-{agent}-{slug(p['tasks'])}"])
+            sh(common + ["-a", agent, "--job-name", f"controls-{agent}-{tag}"])
         return 0
 
-    job = f"{a.run}-{slug(a.model)}-{slug(p['tasks'])}" + (f"-h{p['hint']}" if p["hint"] else "")
+    job = (f"{a.run}-{a.job_label}" if a.job_label else
+           f"{a.run}-{slug(a.model)}-{slug(p['tasks'])}" + (f"-h{p['hint']}" if p["hint"] else ""))
     cmd = common + [
         "-a", "terminus-2", "-m", f"openai/{a.model}", "--base-url", a.base_url,
         "--api-key-name", a.api_key_env, "-k", str(p["samples"]), "--job-name", job,
@@ -113,6 +116,55 @@ def pass_at_k(n: int, c: int, k: int) -> float:
     return 1.0 - math.comb(n - c, k) / math.comb(n, k)
 
 
+def cmd_plan(a) -> int:
+    """Print the GitHub Actions matrix for a sweep: one job per (model, hint level, tier),
+    split by task and then by samples when a job would exceed --max-trials. Seed ranges are
+    never split: the exporter skips seeds the oracle cannot solve, so split ranges could
+    overlap."""
+    from nethack_tasks.run import pick_tasks
+    from nethack_tasks.tasks import TASKS
+
+    p = {**PRESETS[a.run]}
+    seeds = a.seeds or p["seeds"]
+    samples = a.samples or p["samples"]
+    start, count = (int(x) for x in seeds.split(":"))
+    names = [n for n in pick_tasks(p["tasks"]) if a.tier == "all" or TASKS[n].tier == a.tier]
+    models = [m.strip() for m in (a.models or "").split(",") if m.strip()]
+    if a.run == "controls":
+        models = [""]
+    elif not models:
+        sys.exit("models is required for model runs")
+    hints = [int(h) for h in a.hint_levels.split(",")] if a.hint_levels else [p["hint"]]
+    jobs = []
+    for model in models:
+        short = slug(model.split("/")[-1]) or "controls"
+        for hint in hints:
+            for tier in ("easy", "hard"):
+                group = [n for n in names if TASKS[n].tier == tier]
+                if not group:
+                    continue
+                per_task = count * samples
+                parts = [(group, f"{tier}")] if len(group) * per_task <= a.max_trials else \
+                        [([n], n) for n in group]
+                for tasks, tag in parts:
+                    n_split = max(1, math.ceil(len(tasks) * count * samples / a.max_trials))
+                    n_split = min(n_split, samples)
+                    for k in range(n_split):
+                        k_samples = samples // n_split + (1 if k < samples % n_split else 0)
+                        label = f"{short}-{tag}-h{hint}" + (f"-k{k}" if n_split > 1 else "")
+                        jobs.append({"model": model, "hint": hint, "tasks": ",".join(tasks),
+                                     "seeds": seeds, "samples": k_samples, "label": label})
+    scoring = start >= 2100
+    out = {"include": jobs}
+    print(json.dumps(out, indent=None if a.github_output else 2))
+    if a.github_output:
+        with open(a.github_output, "a") as f:
+            f.write(f"matrix={json.dumps(out)}\nscoring={'true' if scoring else 'false'}\n")
+    print(f"{len(jobs)} jobs, {sum(len(j['tasks'].split(',')) * count * j['samples'] for j in jobs)} trials, "
+          f"scoring seeds: {scoring}", file=sys.stderr)
+    return 0
+
+
 def cmd_summary(a) -> int:
     rows = defaultdict(list)  # (job, task family) -> trials
     for res in Path(a.jobs).rglob("result.json"):
@@ -123,7 +175,8 @@ def cmd_summary(a) -> int:
         family = re.sub(r"-s\d+(-h\d+)?$", "", name)
         rw = ((r.get("verifier_result") or {}).get("rewards")) or {}
         ag = r.get("agent_result") or {}
-        rows[(res.parent.parent.name, family)].append({
+        job = re.sub(r"-k\d+$", "", res.parent.parent.name)  # sample-split jobs of one sweep cell
+        rows[(job, family)].append({
             "task": name, "reward": rw.get("reward", 0.0), "pass": rw.get("pass", 0.0),
             "evidence": rw.get("evidence", 0.0), "error": r.get("exception_info") is not None,
             "tok_in": ag.get("n_input_tokens") or 0, "tok_out": ag.get("n_output_tokens") or 0,
@@ -213,18 +266,28 @@ def main() -> int:
     r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
     r.add_argument("--agent-timeout-min", type=float, default=TASK_AGENT_MIN,
                    help="agent time limit per trial, in minutes (task default 30)")
-    r.add_argument("--n-concurrent", type=int, default=4)
+    r.add_argument("--n-concurrent", type=int, default=4, help="trials at once in this job")
+    r.add_argument("--job-label", help="name the Harbor job <run>-<label> (set by the workflow)")
     r.add_argument("--jobs-dir", default="jobs")
     r.add_argument("--tasks-dir", default="harbor")
     r.add_argument("--image-prefix", help="local testing: prebuild images (see harbor/README.md)")
     r.add_argument("--base", help="local testing: base image for --image-prefix")
+    pl = sub.add_parser("plan", help="print the GitHub Actions job matrix for a sweep")
+    pl.add_argument("--run", choices=list(PRESETS), required=True)
+    pl.add_argument("--models", default="", help="comma-separated model ids (empty for controls)")
+    pl.add_argument("--tier", choices=["all", "easy", "hard"], default="all")
+    pl.add_argument("--seeds", help="override: start:count")
+    pl.add_argument("--samples", type=int, help="override: samples per task")
+    pl.add_argument("--hint-levels", default="", help="comma-separated, e.g. 0,1,2,3")
+    pl.add_argument("--max-trials", type=int, default=24, help="trials per job before splitting")
+    pl.add_argument("--github-output", help="append matrix= and scoring= to this file")
     s = sub.add_parser("summary")
     s.add_argument("jobs", help="folder holding Harbor job folders")
     t = sub.add_parser("transcript", help="print agent turns for every trial")
     t.add_argument("jobs", help="folder holding Harbor job folders")
     t.add_argument("--max-chars", type=int, default=1500, help="clip each screen to this many chars")
     a = ap.parse_args()
-    return {"run": cmd_run, "summary": cmd_summary, "transcript": cmd_transcript}[a.cmd](a)
+    return {"run": cmd_run, "plan": cmd_plan, "summary": cmd_summary, "transcript": cmd_transcript}[a.cmd](a)
 
 
 if __name__ == "__main__":

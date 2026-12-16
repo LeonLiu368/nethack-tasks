@@ -117,8 +117,10 @@ so task.toml does not point at local images.
 Seeds: 1000-1004 public dev seeds. 2000-2099 smoke / cheat / controls (trajectories may be
 published, so never scores). 2100+ scoring seeds, never published.
 
-Every Eval run is copied to the `results` branch (`runs/<run id>/`) by the "Save results"
-workflow, so trajectories outlive the 30-day artifacts and can be added to evals-viewer.
+Every Eval run copies its job folders to the `results` branch (`runs/<run id>/`) in its own
+summary job, so trajectories outlive the 30-day artifacts and can be added to evals-viewer.
+The "Save results" workflow is a backstop: it runs after each Eval run, does nothing if
+`runs/<id>/` is already there, and can save an older run by hand (give the run id).
 
 | Run | Tasks | Seeds | Samples | Extra |
 |---|---|---|---|---|
@@ -140,16 +142,23 @@ Any OpenAI-compatible endpoint works (`--base-url`): OpenRouter, River, DeepSeek
 The agent is Harbor's `terminus-2` (model calls run outside the game container).
 `--max-turns` (default 60) caps the cost of each trial.
 
-**On GitHub:** Actions -> "Eval" -> Run workflow. Pick the run type and model.
-One job per task runs in parallel, and the "summary" job posts a results table.
-Job folders are saved as the `results-<run>` artifact, ready for `evals-viewer add harbor`.
+**On GitHub:** Actions -> "Eval" -> Run workflow. Pick the run type, then:
+
+| Input | Example | Meaning |
+|---|---|---|
+| `models` | `deepseek/deepseek-v4-flash,qwen/qwen3.7-plus` | comma list; one sweep runs them all |
+| `hint_levels` | `0,1,2,3` | comma list; one job group per level |
+| `tier` | `hard` | `easy`, `hard` or `all` |
+
+A "plan" job (`nh-eval plan`) splits the sweep into jobs of at most 24 trials, each running
+12 trials at once; at most 8 jobs run in parallel, so one sweep never fills the runner queue.
+The "summary" job posts a results table and saves the job folders to the `results` branch.
 Model runs need the repo secret `MODEL_API_KEY`.
 
 **Scoring seeds (2100+) stay private, even in a public repo.** Benchmark and hints runs (or any
 run with seeds from 2100) print no transcripts and upload no readable job folders. Each job's
-folders are encrypted with the repo secret `RESULTS_KEY` and uploaded as `sealed-<run>-<task>`;
-the summary job decrypts them only to print the results table. The save-results workflow skips
-them. To read one locally:
+folders are encrypted with the repo secret `RESULTS_KEY` and uploaded as `sealed-<run>-<job>`;
+the summary job decrypts them only to print the results table, and saves nothing. To read one locally:
 
 ```
 openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESULTS_KEY -in <task>.tar.gz.enc | tar xzf -
