@@ -1,8 +1,15 @@
 # Run the NetHack Harbor tasks on GitHub's runners. Start it from the Actions tab
-# ("Eval" -> "Run workflow"). One job per task runs in parallel; a last job merges results.
+# ("Eval" -> "Run workflow").
+#
+# One dispatch can sweep several models and hint levels. `nh-eval plan` turns the inputs into
+# a job matrix: one job per (model, hint level, tier), split by task and then by samples when a
+# job would pass 24 trials. Each job plays 12 trials at once (they mostly wait on the model
+# API), and at most 8 jobs run at once, which leaves runners free for other work. The summary
+# job prints the results table and saves the job folders to the `results` branch.
 #
 # Model runs need a repo secret MODEL_API_KEY (Settings -> Secrets and variables -> Actions).
-# `controls` needs no key. Run types are defined in src/nethack_tasks/ci.py.
+# Scoring seeds (2100+) also need RESULTS_KEY: see harbor/README.md. `controls` needs no key.
+# Run types are defined in src/nethack_tasks/ci.py.
 name: Eval
 
 on:
@@ -13,8 +20,8 @@ on:
         type: choice
         options: [controls, smoke, cheat, benchmark, hints]
         default: smoke
-      model:
-        description: "Model id at the provider, e.g. deepseek/deepseek-v4-flash (empty for controls)"
+      models:
+        description: "Model ids at the provider, comma-separated, e.g. deepseek/deepseek-v4-flash,qwen/qwen3.7-plus (empty for controls)"
         type: string
         default: ""
       base_url:
@@ -46,8 +53,8 @@ on:
         description: "Optional override: samples per task"
         type: string
         default: ""
-      hint_level:
-        description: "Optional override: hints shown (1 generic skill, 2 game terms, 3 exact steps)"
+      hint_levels:
+        description: "Optional override, comma-separated: 0 none, 1 generic skill, 2 game terms, 3 exact steps (e.g. 0,1,2,3)"
         type: string
         default: ""
 
@@ -57,73 +64,67 @@ permissions:
 env:
   DO_NOT_TRACK: "1"
   HARBOR_VERSION: "0.28.0"
+  TRIALS_AT_ONCE: "12"
 
 jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      tasks: ${{ steps.p.outputs.tasks }}
+      matrix: ${{ steps.p.outputs.matrix }}
       scoring: ${{ steps.p.outputs.scoring }}
     steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
       - id: p
         env:
           RUN: ${{ inputs.run }}
+          MODELS: ${{ inputs.models }}
           TIER: ${{ inputs.tier }}
           SEEDS: ${{ inputs.seeds }}
+          SAMPLES: ${{ inputs.samples }}
+          HINT_LEVELS: ${{ inputs.hint_levels }}
         run: |
           # Scoring seeds (2100+) must never be published. Logs and artifacts of a public
           # repo are public, so scoring runs print no transcripts and upload only sealed jobs.
-          start="${SEEDS%%:*}"
-          if [ -z "$start" ]; then case "$RUN" in benchmark|hints) start=2100 ;; *) start=2000 ;; esac; fi
-          if [ "$start" -ge 2100 ]; then scoring=true; else scoring=false; fi
-          echo "scoring=$scoring" >> "$GITHUB_OUTPUT"
-          echo "scoring seeds: $scoring"
-          # Keep in sync with src/nethack_tasks/tasks.py (split / tier of each task).
-          easy_train='"key_door","lava_potion","corridor_battle"'
-          easy_held='"lava_ring","river_boulder"'
-          hard_train='"key_door_hard","corridor_battle_hard"'
-          hard_held='"lava_hard","river_boulder_hard"'
-          case "$TIER" in
-            easy) train=$easy_train; held=$easy_held ;;
-            hard) train=$hard_train; held=$hard_held ;;
-            *) train="$easy_train,$hard_train"; held="$easy_held,$hard_held" ;;
-          esac
-          if [ "$RUN" = hints ]; then list=$train; else list="$train,$held"; fi
-          echo "tasks=[$list]" >> "$GITHUB_OUTPUT"
-          echo "tasks: [$list]"
+          args=(--run "$RUN" --models "$MODELS" --tier "$TIER" --hint-levels "$HINT_LEVELS" --github-output "$GITHUB_OUTPUT")
+          if [ -n "$SEEDS" ]; then args+=(--seeds "$SEEDS"); fi
+          if [ -n "$SAMPLES" ]; then args+=(--samples "$SAMPLES"); fi
+          uv run nh-eval plan "${args[@]}"
 
   run:
     needs: plan
+    name: run (${{ matrix.label }})
     runs-on: ubuntu-latest
     timeout-minutes: 340
     strategy:
       fail-fast: false
-      matrix:
-        task: ${{ fromJSON(needs.plan.outputs.tasks) }}
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - run: uv tool install "harbor==${HARBOR_VERSION}"
-      - name: Run ${{ inputs.run }} on ${{ matrix.task }}
+      - name: Run ${{ inputs.run }} (${{ matrix.label }})
         env:
           MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           RUN: ${{ inputs.run }}
-          TASK: ${{ matrix.task }}
-          MODEL: ${{ inputs.model }}
+          MODEL: ${{ matrix.model }}
+          TASKS: ${{ matrix.tasks }}
+          SEEDS: ${{ matrix.seeds }}
+          SAMPLES: ${{ matrix.samples }}
+          HINT: ${{ matrix.hint }}
+          LABEL: ${{ matrix.label }}
           BASE_URL: ${{ inputs.base_url }}
           MAX_TURNS: ${{ inputs.max_turns }}
           MAX_TOKENS: ${{ inputs.max_tokens }}
           AGENT_TIMEOUT: ${{ inputs.agent_timeout }}
-          SEEDS: ${{ inputs.seeds }}
-          SAMPLES: ${{ inputs.samples }}
-          HINT_LEVEL: ${{ inputs.hint_level }}
         run: |
-          args=(--run "$RUN" --tasks "$TASK" --base-url "$BASE_URL" --max-turns "$MAX_TURNS" --max-tokens "$MAX_TOKENS" --agent-timeout-min "$AGENT_TIMEOUT")
+          args=(--run "$RUN" --tasks "$TASKS" --seeds "$SEEDS" --samples "$SAMPLES" --hint-level "$HINT"
+                --job-label "$LABEL" --n-concurrent "$TRIALS_AT_ONCE" --base-url "$BASE_URL"
+                --max-turns "$MAX_TURNS" --max-tokens "$MAX_TOKENS" --agent-timeout-min "$AGENT_TIMEOUT")
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
-          if [ -n "$SEEDS" ]; then args+=(--seeds "$SEEDS"); fi
-          if [ -n "$SAMPLES" ]; then args+=(--samples "$SAMPLES"); fi
-          if [ -n "$HINT_LEVEL" ]; then args+=(--hint-level "$HINT_LEVEL"); fi
           uv run nh-eval run "${args[@]}"
       - name: Summary
         if: always()
@@ -134,7 +135,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always() && needs.plan.outputs.scoring != 'true'
         with:
-          name: jobs-${{ inputs.run }}-${{ matrix.task }}
+          name: jobs-${{ inputs.run }}-${{ matrix.label }}
           path: jobs/
           retention-days: 30
           if-no-files-found: warn
@@ -145,20 +146,25 @@ jobs:
         run: |
           if [ -z "$RESULTS_KEY" ]; then echo "::error::scoring run needs the RESULTS_KEY secret"; exit 1; fi
           mkdir -p sealed
-          tar czf - jobs | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:RESULTS_KEY -out "sealed/${{ matrix.task }}.tar.gz.enc"
+          tar czf - jobs | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:RESULTS_KEY -out "sealed/${{ matrix.label }}.tar.gz.enc"
       - uses: actions/upload-artifact@v4
         if: always() && needs.plan.outputs.scoring == 'true'
         with:
-          name: sealed-${{ inputs.run }}-${{ matrix.task }}
+          name: sealed-${{ inputs.run }}-${{ matrix.label }}
           path: sealed/
           retention-days: 90
 
   summary:
     needs: [plan, run]
-    if: always()
+    if: always() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - uses: actions/download-artifact@v4
@@ -181,9 +187,6 @@ jobs:
           for f in sealed/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESULTS_KEY -in "$f" | tar xzf -; done
       - name: Results table
         run: uv run nh-eval summary jobs
-      - uses: actions/upload-artifact@v4
+      - name: Save to the results branch
         if: needs.plan.outputs.scoring != 'true'
-        with:
-          name: results-${{ inputs.run }}
-          path: jobs/
-          retention-days: 90
+        run: .github/scripts/save-results.sh "$GITHUB_RUN_ID" jobs
