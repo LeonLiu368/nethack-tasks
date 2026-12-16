@@ -12,7 +12,7 @@ that is a task bug, not model skill.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable
 
 from nle import nethack as nh
@@ -225,6 +225,39 @@ TASKS: dict[str, Task] = {
         ),
     ]
 }
+
+
+# ---------------------------------------------------------------------------
+# Task versions. Version 1 is what every run before Dec 16 midday used; it stays
+# reproducible. Version 2 changes (found by reading v1 trajectories):
+#   - river_boulder_hard: 350 -> 650 key presses. The oracle, which knows the map, needs
+#     141-326; an agent must explore first, so 350 left almost no room.
+#   - corridor_battle_hard L3: the hint now matches what the oracle does (hold the
+#     corridor, attack with F + direction, do not chase into the room).
+#   - instruction.md (harbor_export.py): states the agent turn limit and says to quote
+#     keys the shell treats as special (`;` `<` `#` ...).
+# ---------------------------------------------------------------------------
+LATEST_VERSION = 2
+V2_CHANGES: dict[str, dict] = {
+    "river_boulder_hard": {"max_steps": 650},
+    "corridor_battle_hard": {"hints": (
+        G["resource"],
+        ("Letters are monsters; HP is in the status line. In the dark you only see monsters next to "
+         "you. In the open, several can hit you at once. The corridor lets only one reach you."),
+        ("Go into the corridor ('#') and stand one or two squares inside it. Press 's' to wait. When a "
+         "monster is next to you, attack with 'F' then its direction (e.g. `nh F l`), so you never step "
+         "out by mistake. Do not go back into the room to chase monsters. If none comes after about 10 "
+         "waits, step one square toward the room to lure one, then step back. When none are left, find '>'."),
+    )},
+}
+
+
+def get_task(name: str, version: int = 1) -> Task:
+    """The task as of a task version (1 = original, 2 = see V2_CHANGES)."""
+    if version not in (1, 2):
+        raise ValueError(f"unknown task version {version}")
+    t = TASKS[name]
+    return replace(t, **V2_CHANGES[name]) if version >= 2 and name in V2_CHANGES else t
 
 
 # Real-world skills each task exercises (see SKILLS.md). Shown as a filter on evals-viewer.

@@ -5,6 +5,8 @@
   uv run nh-eval summary jobs/                                       # table of results
   uv run nh-eval plan --run smoke --models a,b --hint-levels 0,1     # GitHub job matrix
 
+Tasks are version 2 by default (tasks.py V2_CHANGES); --task-version 1 rebuilds the originals.
+
 Run types (seed ranges below). "all" = 9 tasks
 (5 easy + 4 hard); --tasks easy / hard / train / heldout / a,b,c narrows it:
 
@@ -79,7 +81,8 @@ def cmd_run(a) -> int:
     if tasks_dir.exists():
         shutil.rmtree(tasks_dir)
     export = [sys.executable, "-m", "nethack_tasks.harbor_export", "--tasks", p["tasks"],
-              "--seeds", p["seeds"], "--hint-level", str(p["hint"]), "--out", str(tasks_dir)]
+              "--seeds", p["seeds"], "--hint-level", str(p["hint"]), "--out", str(tasks_dir),
+              "--task-version", str(a.task_version), "--max-turns", str(a.max_turns)]
     if a.image_prefix:
         export += ["--image-prefix", a.image_prefix] + (["--base", a.base] if a.base else [])
     sh(export)
@@ -262,7 +265,10 @@ def main() -> int:
     r.add_argument("--samples", type=int, help="override: samples per task")
     r.add_argument("--hint-level", type=int, choices=[0, 1, 2, 3],
                    help="override: hints shown (1 generic skill, 2 game terms, 3 exact steps)")
-    r.add_argument("--max-turns", type=int, default=60, help="agent turns per trial (cost cap)")
+    r.add_argument("--max-turns", type=int, default=150,
+                   help="agent turns per trial (cost cap); v2 instructions state it to the agent")
+    r.add_argument("--task-version", type=int, choices=[1, 2], default=2,
+                   help="1 = original tasks, 2 = current (tasks.py V2_CHANGES)")
     r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
     r.add_argument("--agent-timeout-min", type=float, default=TASK_AGENT_MIN,
                    help="agent time limit per trial, in minutes (task default 30)")

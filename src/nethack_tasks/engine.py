@@ -22,7 +22,7 @@ import os
 from pathlib import Path
 
 from .env import SPECIAL_KEYS, TaskEnv
-from .tasks import TASKS
+from .tasks import get_task
 
 CONFIG = Path(os.environ.get("NH_CONFIG", "/opt/nh/config.json"))
 STATE = Path(os.environ.get("NH_STATE", "/var/lib/nh"))
@@ -49,9 +49,9 @@ def load_keys(path: Path) -> list[str]:
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
-def replay(task_name: str, seed: int, keys: list[str]):
+def replay(task_name: str, seed: int, keys: list[str], version: int = 1):
     """Rebuild the game from the seed and the key log. Returns (env, last_result, n_used)."""
-    env = TaskEnv(TASKS[task_name])
+    env = TaskEnv(get_task(task_name, version))
     env.reset(seed)
     result, used = None, 0
     for k in keys:
@@ -74,7 +74,7 @@ def run_command(args: list[str]) -> tuple[int, str]:
 
     with open(STATE / "lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        env, result, _ = replay(cfg["task"], cfg["seed"], load_keys(keys_path))
+        env, result, _ = replay(cfg["task"], cfg["seed"], load_keys(keys_path), cfg.get("version", 1))
         try:
             if args == ["help"]:
                 return 0, ("Allowed keys (one per argument; write ESC and ENTER as words):\n"
