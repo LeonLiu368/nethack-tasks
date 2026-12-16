@@ -22,11 +22,22 @@ cd "$wt"
 dest="runs/$run_id"
 rm -rf "$dest" && mkdir -p "$dest"
 cp -r "$src"/. "$dest"/
+# GitHub refuses files over 100 MB. Raw terminal logs (agent/*.pane) can reach GBs when an agent
+# floods the screen; the viewer only needs trajectory.json. Drop big files and list them.
+big=$(find "$dest" -type f -size +50M)
+if [ -n "$big" ]; then
+  echo "$big" | while read -r f; do echo "${f#"$dest"/} $(du -m "$f" | cut -f1) MB"; done > "$dest/SKIPPED_LARGE_FILES.txt"
+  echo "$big" | xargs rm -f
+  echo "::warning::skipped $(echo "$big" | wc -l) file(s) over 50 MB, listed in $dest/SKIPPED_LARGE_FILES.txt"
+fi
 git add runs
 git commit -qm "results: eval run $run_id" || { echo "nothing new"; exit 0; }
 # Parallel saves only race on the push: rebase and retry with a random wait.
 for _ in $(seq 1 12); do
-  git push -q origin HEAD:results && { echo "saved to results:$dest"; exit 0; }
+  if out=$(git push -q origin HEAD:results 2>&1); then echo "saved to results:$dest"; exit 0; fi
+  echo "$out"
+  # A refused push (file too big, hook) fails the same way every time: stop.
+  if grep -q "pre-receive hook declined" <<<"$out"; then break; fi
   sleep $((RANDOM % 20 + 5))
   git fetch -q origin results && git rebase -q FETCH_HEAD
 done
