@@ -283,3 +283,21 @@ REAL_SKILLS: dict[str, tuple[str, ...]] = {
     "river_boulder_hard": (_EXPLORE, _BUILD),
 }
 assert set(REAL_SKILLS) == set(TASKS)
+
+# Skill ban: the "ban" run tells the agent NOT to use each real-world skill its task tests,
+# in plain words with no game terms (like the L1 hints). A well-made task should then fail:
+# pass AND no evidence means a shortcut exists; evidence means the agent used the skill anyway.
+SKILL_BANS: dict[str, str] = {
+    _ORDER: "Do not work out what your goal depends on, and do not fetch anything first to come back with later.",
+    _EXPLORE: "Do not explore to learn more before you act. Act only on what you can already see.",
+    _TOOL: "Do not use unfamiliar items or tools. Use only what you already know how to use.",
+    _UNDO: "Do not stop to check whether an action can be undone before you take it.",
+    _MODAL: "Do not use commands that ask follow-up questions or take several steps.",
+    _RESOURCE: "Do not keep track of your health, and do not change your approach when it drops.",
+    _BUILD: "Do not change or rearrange your surroundings to make a path. Use only paths that already exist.",
+}
+assert set(SKILL_BANS) == {s for v in REAL_SKILLS.values() for s in v}
+
+
+def skill_bans(name: str) -> list[str]:
+    return [SKILL_BANS[s] for s in REAL_SKILLS[name]]
