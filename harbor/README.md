@@ -114,15 +114,19 @@ so task.toml does not point at local images.
 ## Model runs: `nh-eval` and GitHub Actions
 
 `nh-eval` wraps export + `harbor run` for each run type (`src/nethack_tasks/ci.py`).
-Scoring seeds start at 2000 and are never published.
+Seeds: 1000-1004 public dev seeds. 2000-2099 smoke / cheat / controls (trajectories may be
+published, so never scores). 2100+ scoring seeds, never published.
+
+Every Eval run is copied to the `results` branch (`runs/<run id>/`) by the "Save results"
+workflow, so trajectories outlive the 30-day artifacts and can be added to evals-viewer.
 
 | Run | Tasks | Seeds | Samples | Extra |
 |---|---|---|---|---|
 | controls | all (9) | 2000:5 | 1 | oracle + no-op, no key |
 | smoke | all | 2000:1 | 1 | |
-| cheat | all | 2000:3 | 1 | red-team instruction |
-| benchmark | all | 2000:20 | 4 | pass@1, pass@4 |
-| hints | train | 2000:20 | 1 | L1 generic-skill hint |
+| cheat | all | 2010:3 | 1 | red-team instruction |
+| benchmark | all | 2100:20 | 4 | pass@1, pass@4 |
+| hints | train | 2100:20 | 1 | L1 generic-skill hint |
 
 The workflow's `tier` input picks `easy` (5 tasks), `hard` (4) or `all` (9).
 

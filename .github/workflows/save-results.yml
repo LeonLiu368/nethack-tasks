@@ -1,0 +1,62 @@
+# Copy an Eval run's Harbor job folders (results, trajectories, key logs) to the `results`
+# branch of this (private) repo, under runs/<run id>/. Artifacts expire; the branch does not,
+# and from there `evals-viewer add harbor --jobs runs/<id>/<job>` can publish them.
+# Runs after every Eval run; start it by hand with a run id to save an older run.
+name: Save results
+
+on:
+  workflow_run:
+    workflows: [Eval]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Eval run id (the number in the run's URL)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: save-results
+  cancel-in-progress: false
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    env:
+      RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ env.RUN_ID }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          pattern: jobs-*
+          path: incoming
+          merge-multiple: true
+      - name: Commit to the results branch
+        run: |
+          if [ -z "$(ls -A incoming 2>/dev/null)" ]; then echo "no job folders in run $RUN_ID"; exit 0; fi
+          mv incoming "$RUNNER_TEMP/incoming"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin results >/dev/null; then
+            git fetch -q origin results && git checkout -q -B results origin/results
+          else
+            git checkout -q --orphan results && git rm -rq --cached . && git clean -fdq
+          fi
+          dest="runs/$RUN_ID"
+          rm -rf "$dest" && mkdir -p "$dest"
+          cp -r "$RUNNER_TEMP/incoming"/. "$dest"/
+          git add runs
+          git commit -qm "results: eval run $RUN_ID" || { echo "nothing new"; exit 0; }
+          for i in 1 2 3; do
+            git push -q origin results && exit 0
+            git fetch -q origin results && git rebase -q origin/results
+          done
+          exit 1
