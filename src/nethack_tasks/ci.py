@@ -269,13 +269,13 @@ def main() -> int:
     r.add_argument("--samples", type=int, help="override: samples per task")
     r.add_argument("--hint-level", type=int, choices=[0, 1, 2, 3],
                    help="override: hints shown (1 generic skill, 2 game terms, 3 exact steps)")
-    r.add_argument("--max-turns", type=int, default=150,
+    r.add_argument("--max-turns", type=int, default=700,
                    help="agent turns per trial (cost cap); v2 instructions state it to the agent")
     r.add_argument("--task-version", type=int, choices=[1, 2], default=2,
                    help="1 = original tasks, 2 = current (tasks.py V2_CHANGES)")
     r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
-    r.add_argument("--agent-timeout-min", type=float, default=TASK_AGENT_MIN,
-                   help="agent time limit per trial, in minutes (task default 30)")
+    r.add_argument("--agent-timeout-min", type=float, default=240.0,
+                   help="agent time limit per trial, in minutes (task file says 30; this scales it)")
     r.add_argument("--n-concurrent", type=int, default=4, help="trials at once in this job")
     r.add_argument("--job-label", help="name the Harbor job <run>-<label> (set by the workflow)")
     r.add_argument("--jobs-dir", default="jobs")
@@ -289,7 +289,9 @@ def main() -> int:
     pl.add_argument("--seeds", help="override: start:count")
     pl.add_argument("--samples", type=int, help="override: samples per task")
     pl.add_argument("--hint-levels", default="", help="comma-separated, e.g. 0,1,2,3")
-    pl.add_argument("--max-trials", type=int, default=24, help="trials per job before splitting")
+    pl.add_argument("--max-trials", type=int, default=12,
+                    help="trials per job before splitting (12 = one wave, so the 240-min agent "
+                    "limit fits the 340-min job limit)")
     pl.add_argument("--github-output", help="append matrix= and scoring= to this file")
     s = sub.add_parser("summary")
     s.add_argument("jobs", help="folder holding Harbor job folders")

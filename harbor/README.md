@@ -141,7 +141,7 @@ trajectories; `--task-version 1` rebuilds the original tasks exactly. v2 changes
 | river_boulder_hard key budget | 350 | 650 (oracle needs 141-326 and knows the map) |
 | river_boulder key budget | 350 | 700 (oracle needs 49-343) |
 | corridor_battle(_hard) L3 hint | "stay in the corridor, wait" | matches the oracle: hold the corridor, attack with `F` + direction, don't chase |
-| instruction.md | key budget only | also states the agent turn limit (`--max-turns`, default 150) |
+| instruction.md | key budget only | also states the agent turn limit (`--max-turns`, default 700 = the biggest key budget, so keys run out first) |
 | instruction.md | - | says to quote shell-special keys (`nh ';'`, `nh '<'`) |
 
 The version travels in `config.json`, so the game and the verifier use the same budget.
@@ -170,8 +170,8 @@ The agent is Harbor's `terminus-2` (model calls run outside the game container).
 | `hint_levels` | `0,1,2,3` | comma list; one job group per level |
 | `tier` | `hard` | `easy`, `hard` or `all` |
 
-A "plan" job (`nh-eval plan`) splits the sweep into jobs of at most 24 trials, each running
-12 trials at once; at most 8 jobs run in parallel, so one sweep never fills the runner queue.
+A "plan" job (`nh-eval plan`) splits the sweep into jobs of at most 12 trials, all running
+at once (one wave, so a 240-minute agent limit fits GitHub's job limit); at most 8 jobs run in parallel, so one sweep never fills the runner queue.
 The "summary" job posts a results table and saves the job folders to the `results` branch.
 Model runs need the repo secret `MODEL_API_KEY`.
 
