@@ -100,7 +100,7 @@ Map legend: `@` is you. `.` floor. `|` and `-` walls. `+` door. `>` stairs down.
 Movement: `k` north, `j` south, `h` west, `l` east, `y` `u` `b` `n` diagonals."""
 
 
-def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns: int = 150,
+def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns: int = 700,
                 ban: bool = False) -> str:
     hints = task.hints[:hint_level]
     hint_md = ("\n## Hints\n" + "\n".join(f"- {h}" for h in hints) + "\n") if hints else ""
@@ -195,7 +195,7 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
 
 def write_task(out: Path, task_name: str, seed: int, hint_level: int,
                image_prefix: str | None = None, base: str | None = None,
-               solution: list[str] | None = None, version: int = 1, max_turns: int = 150,
+               solution: list[str] | None = None, version: int = 1, max_turns: int = 700,
                ban: bool = False) -> Path:
     task = get_task(task_name, version)
     name = f"{task_name}-s{seed}" + (f"-h{hint_level}" if hint_level else "") + ("-ban" if ban else "")
@@ -257,7 +257,7 @@ def main() -> int:
     p.add_argument("--task-version", type=int, default=LATEST_VERSION,
                    help="1 = original tasks; 2 = bigger river budget, matched corridor hint, "
                    "turn limit and key quoting in the instruction (tasks.py V2_CHANGES)")
-    p.add_argument("--max-turns", type=int, default=150,
+    p.add_argument("--max-turns", type=int, default=700,
                    help="agent turn limit written into v2 instructions; run with the same value")
     p.add_argument("--ban", action="store_true",
                    help="skill-ban control: tell the agent not to use the skills the task tests")
