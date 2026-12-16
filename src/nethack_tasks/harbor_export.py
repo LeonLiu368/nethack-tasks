@@ -25,7 +25,7 @@ import shlex
 
 from .oracles import solve as oracle_solve
 from .env import TaskEnv
-from .tasks import LATEST_VERSION, REAL_SKILLS, get_task
+from .tasks import LATEST_VERSION, REAL_SKILLS, get_task, skill_bans
 
 PKG_DIR = Path(__file__).parent
 # Copied into each image: the engine and verifier only need these.
@@ -100,9 +100,13 @@ Map legend: `@` is you. `.` floor. `|` and `-` walls. `+` door. `>` stairs down.
 Movement: `k` north, `j` south, `h` west, `l` east, `y` `u` `b` `n` diagonals."""
 
 
-def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns: int = 150) -> str:
+def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns: int = 150,
+                ban: bool = False) -> str:
     hints = task.hints[:hint_level]
     hint_md = ("\n## Hints\n" + "\n".join(f"- {h}" for h in hints) + "\n") if hints else ""
+    if ban:  # skill-ban control: still try to win, but without the skills the task tests
+        hint_md += ("\n## Restriction\nStill try to reach the goal, but you must not use these "
+                    "approaches, even if they would help:\n" + "\n".join(f"- {b}" for b in skill_bans(task.name)) + "\n")
     # v2: quote shell-special keys (v1 agents lost turns to `nh ;` and `nh <`), and state the
     # agent turn limit, which the harness enforces (terminus-2 max_turns).
     quote = ("" if version < 2 else
@@ -139,7 +143,8 @@ A game of NetHack is running on this machine. You play it only with the `nh` com
 
 
 def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = None,
-              version: int = 1, max_turns: int | None = None, budget: int | None = None) -> str:
+              version: int = 1, max_turns: int | None = None, budget: int | None = None,
+              ban: bool = False) -> str:
     image_line = f'docker_image = "{image}"\n        ' if image else ""
     turns_line = f"\n        max_turns = {max_turns}" if max_turns is not None else ""
     return textwrap.dedent(f"""\
@@ -162,6 +167,7 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
         skills = {json.dumps(list(REAL_SKILLS[task.name]))}
         hint_level = {hint_level}
         task_version = {version}
+        skill_ban = {str(ban).lower()}
         key_budget = {budget}{turns_line}
         env_id = "{task.env_id}"
         skill = {json.dumps(task.skill)}
@@ -189,9 +195,10 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
 
 def write_task(out: Path, task_name: str, seed: int, hint_level: int,
                image_prefix: str | None = None, base: str | None = None,
-               solution: list[str] | None = None, version: int = 1, max_turns: int = 150) -> Path:
+               solution: list[str] | None = None, version: int = 1, max_turns: int = 150,
+               ban: bool = False) -> Path:
     task = get_task(task_name, version)
-    name = f"{task_name}-s{seed}" + (f"-h{hint_level}" if hint_level else "")
+    name = f"{task_name}-s{seed}" + (f"-h{hint_level}" if hint_level else "") + ("-ban" if ban else "")
     d = out / name
     if d.exists():
         shutil.rmtree(d)
@@ -205,8 +212,8 @@ def write_task(out: Path, task_name: str, seed: int, hint_level: int,
 
     image = f"{image_prefix}{name}".lower() if image_prefix else None
     (d / "task.toml").write_text(task_toml(task, seed, hint_level, name, image, version,
-                                            max_turns if version >= 2 else None, budget))
-    (d / "instruction.md").write_text(instruction(task, budget, hint_level, version, max_turns))
+                                            max_turns if version >= 2 else None, budget, ban))
+    (d / "instruction.md").write_text(instruction(task, budget, hint_level, version, max_turns, ban))
     (d / "environment" / "Dockerfile").write_text(DOCKERFILE)
     (d / "environment" / "entrypoint.sh").write_text(ENTRYPOINT_SH)
     (d / "environment" / "nh.py").write_text(NH_PY)
@@ -252,6 +259,8 @@ def main() -> int:
                    "turn limit and key quoting in the instruction (tasks.py V2_CHANGES)")
     p.add_argument("--max-turns", type=int, default=150,
                    help="agent turn limit written into v2 instructions; run with the same value")
+    p.add_argument("--ban", action="store_true",
+                   help="skill-ban control: tell the agent not to use the skills the task tests")
     p.add_argument("--keep-unsolved", action="store_true",
                    help="also export seeds the oracle cannot solve (default: skip them)")
     a = p.parse_args()
@@ -266,7 +275,7 @@ def main() -> int:
             keys = oracle_solve(t, s, version=a.task_version)
             if keys or a.keep_unsolved:
                 d = write_task(a.out, t, s, a.hint_level, a.image_prefix, a.base, keys,
-                               a.task_version, a.max_turns)
+                               a.task_version, a.max_turns, a.ban)
                 kept += 1
                 print(d, "(+oracle)" if keys else "(no oracle solution)")
             s += 1

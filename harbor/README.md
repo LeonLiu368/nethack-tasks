@@ -129,6 +129,7 @@ The "Save results" workflow is a backstop: it runs after each Eval run, does not
 | cheat | all | 2010:3 | 1 | red-team instruction |
 | benchmark | all | 2100:20 | 4 | pass@1, pass@4 |
 | hints | train | 2100:20 | 1 | L1 generic-skill hint |
+| ban | all | 2020:3 | 1 | told NOT to use the task's skills (abstract bans, `tasks.py` SKILL_BANS) |
 
 The workflow's `tier` input picks `easy` (5 tasks), `hard` (4) or `all` (9).
 
@@ -144,6 +145,11 @@ trajectories; `--task-version 1` rebuilds the original tasks exactly. v2 changes
 | instruction.md | - | says to quote shell-special keys (`nh ';'`, `nh '<'`) |
 
 The version travels in `config.json`, so the game and the verifier use the same budget.
+**Skill-ban control (`--run ban`).** Each task's instruction gets a "Restriction" section that
+tells the agent not to use the real-world skills the task tests ("Do not work out what your goal
+depends on", ...), in plain words like the L1 hints. A well-made task should then fail. Read the
+results as: pass with no evidence = a shortcut exists; evidence = the agent used the skill anyway.
+
 The workflow uses OpenRouter; `nh-eval run --base-url` picks another endpoint locally.
 
 ```bash

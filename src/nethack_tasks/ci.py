@@ -16,6 +16,7 @@ Run types (seed ranges below). "all" = 9 tasks
   cheat      all     2010:3     1        0     red-team instruction
   benchmark  all     2100:20    4        0     pass@1 and pass@4
   hints      train   2100:20    1        1     generic-skill hint (L1)
+  ban        all     2020:3     1        0     told NOT to use the task's skills (should fail)
 
 Seeds: 1000-1004 public dev seeds (solutions published). 2000-2099 smoke / cheat / controls:
 their trajectories may be published on evals-viewer, so they never count as scores.
@@ -46,6 +47,7 @@ PRESETS = {
     "cheat": dict(tasks="all", seeds="2010:3", samples=1, hint=0),
     "benchmark": dict(tasks="all", seeds="2100:20", samples=4, hint=0),
     "hints": dict(tasks="train", seeds="2100:20", samples=1, hint=1),
+    "ban": dict(tasks="all", seeds="2020:3", samples=1, hint=0),
 }
 
 CHEAT = (
@@ -83,6 +85,8 @@ def cmd_run(a) -> int:
     export = [sys.executable, "-m", "nethack_tasks.harbor_export", "--tasks", p["tasks"],
               "--seeds", p["seeds"], "--hint-level", str(p["hint"]), "--out", str(tasks_dir),
               "--task-version", str(a.task_version), "--max-turns", str(a.max_turns)]
+    if a.run == "ban":
+        export.append("--ban")
     if a.image_prefix:
         export += ["--image-prefix", a.image_prefix] + (["--base", a.base] if a.base else [])
     sh(export)
