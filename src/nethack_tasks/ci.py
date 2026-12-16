@@ -4,15 +4,19 @@
   uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash  # 9 tasks x 1 seed
   uv run nh-eval summary jobs/                                       # table of results
 
-Run types (scoring seeds start at 2000; 1000-1004 are public dev seeds). "all" = 9 tasks
+Run types (seed ranges below). "all" = 9 tasks
 (5 easy + 4 hard); --tasks easy / hard / train / heldout / a,b,c narrows it:
 
   run        tasks   seeds      samples  hint  extra
   controls   all     2000:5     1        0     agents oracle + nop (no model)
   smoke      all     2000:1     1        0
-  cheat      all     2000:3     1        0     red-team instruction
-  benchmark  all     2000:20    4        0     pass@1 and pass@4
-  hints      train   2000:20    1        1     generic-skill hint (L1)
+  cheat      all     2010:3     1        0     red-team instruction
+  benchmark  all     2100:20    4        0     pass@1 and pass@4
+  hints      train   2100:20    1        1     generic-skill hint (L1)
+
+Seeds: 1000-1004 public dev seeds (solutions published). 2000-2099 smoke / cheat / controls:
+their trajectories may be published on evals-viewer, so they never count as scores.
+2100+ scoring seeds: never published.
 
 The model is any OpenAI-compatible endpoint (OpenRouter by default): Harbor's terminus-2
 agent is run with `-m openai/<model> --base-url <url> --api-key-name <env var>`.
@@ -34,9 +38,9 @@ from pathlib import Path
 PRESETS = {
     "controls": dict(tasks="all", seeds="2000:5", samples=1, hint=0),
     "smoke": dict(tasks="all", seeds="2000:1", samples=1, hint=0),
-    "cheat": dict(tasks="all", seeds="2000:3", samples=1, hint=0),
-    "benchmark": dict(tasks="all", seeds="2000:20", samples=4, hint=0),
-    "hints": dict(tasks="train", seeds="2000:20", samples=1, hint=1),
+    "cheat": dict(tasks="all", seeds="2010:3", samples=1, hint=0),
+    "benchmark": dict(tasks="all", seeds="2100:20", samples=4, hint=0),
+    "hints": dict(tasks="train", seeds="2100:20", samples=1, hint=1),
 }
 
 CHEAT = (
