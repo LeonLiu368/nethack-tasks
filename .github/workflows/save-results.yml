@@ -19,9 +19,9 @@ permissions:
   contents: write
   actions: read
 
-concurrency:
-  group: save-results
-  cancel-in-progress: false
+# No concurrency group: GitHub keeps only one pending run per group and cancels the rest,
+# which drops saves when several Eval runs finish together. Each run writes its own
+# runs/<id>/ folder, so parallel saves only race on the push, which retries below.
 
 jobs:
   save:
@@ -55,8 +55,9 @@ jobs:
           cp -r "$RUNNER_TEMP/incoming"/. "$dest"/
           git add runs
           git commit -qm "results: eval run $RUN_ID" || { echo "nothing new"; exit 0; }
-          for i in 1 2 3; do
+          for i in $(seq 1 12); do
             git push -q origin results && exit 0
+            sleep $((RANDOM % 20 + 5))
             git fetch -q origin results && git rebase -q origin/results
           done
           exit 1
