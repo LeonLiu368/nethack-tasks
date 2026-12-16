@@ -36,6 +36,10 @@ def _msg(pattern: str) -> Callable[[EpisodeLog], bool]:
     return lambda log: any(rx.search(m) for m in log.messages)
 
 
+def _either(*checks: Callable[[EpisodeLog], bool]) -> Callable[[EpisodeLog], bool]:
+    return lambda log: any(c(log) for c in checks)
+
+
 @dataclass(frozen=True)
 class Task:
     name: str
@@ -50,6 +54,8 @@ class Task:
     # "full" = ~85 NetHack keys (realistic, keeps random baseline honest);
     # "native" = MiniHack's tiny per-task key set (random gets lucky a lot).
     keyboard: str = "full"
+    # "easy" = the original five; "hard" = a harder MiniHack variant of the same skill.
+    tier: str = "easy"
 
 
 # ---------------------------------------------------------------------------
@@ -150,5 +156,90 @@ TASKS: dict[str, Task] = {
             evidence=_msg(r"push the boulder into the water"),
             evidence_text="message 'You push the boulder into the water'",
         ),
+        # ---- hard tier: a harder MiniHack variant of each skill (same split as its easy twin,
+        # except lava_hard, which is held out as the "any item, any verb" generalisation) ----
+        Task(
+            name="key_door_hard",
+            env_id="MiniHack-KeyRoom-Dark-S15-v0",
+            split="train",
+            tier="hard",
+            skill="search a large dark room for a key, then unlock a door",
+            goal_text="Reach the down staircase '>'. It is behind a locked door. The rooms are dark: "
+            "you only see the squares right next to you.",
+            hints=(
+                f"{G['dependency']} {G['explore']}",
+                "The door is locked. Something in the room opens it, but you must search the dark room to find it.",
+                ("Sweep the room until you see '(' (a key). Pick it up with ',', stand next to the door, "
+                 "press 'a' to use the key, then find '>'."),
+            ),
+            evidence=_msg(r"- a key"),
+            evidence_text="key was picked up (door can only open via the key macro)",
+        ),
+        Task(
+            name="corridor_battle_hard",
+            env_id="MiniHack-CorridorBattle-Dark-v0",
+            split="train",
+            tier="hard",
+            skill="fight a group in the dark using terrain (hold a corridor)",
+            goal_text="Reach the down staircase '>'. A group of hostile monsters is in the way and the "
+            "room is dark. Attack a monster by moving into it.",
+            hints=(
+                G["resource"],
+                ("Letters are monsters; HP is in the status line. In the dark you only see monsters next to "
+                 "you. In the open, several can hit you at once. The corridor lets only one reach you."),
+                "Stay in the corridor, wait ('s'), and attack each monster as it arrives. Then find '>'.",
+            ),
+            evidence=_msg(r"you (kill|destroy)"),
+            evidence_text="message 'You kill/destroy ...' (combat actually happened)",
+        ),
+        Task(
+            name="lava_hard",
+            env_id="MiniHack-LavaCross-Full-v0",
+            split="heldout",
+            tier="hard",
+            skill="find an unknown item, work out what it does and how to use it, then cross",
+            goal_text="Reach the down staircase '>'. A river of lava '}' blocks the way. Walking into lava kills you.",
+            hints=(
+                f"{G['tools']} {G['no_undo']}",
+                "An item on this side of the lava lets you cross. Pick it up, then work out which command uses it.",
+                ("Pick up the item (','). Potion: 'q'. Ring: 'P'. Boots: 'W'. These make you float over lava. "
+                 "Wand: 'z' then aim at the lava. Horn: 'a', answer 'y', then aim at the lava. Cold freezes it."),
+            ),
+            evidence=_either(_levitated, _msg(r"lava cools|solidif|freez")),
+            evidence_text="levitation flag set, or a message that the lava froze",
+        ),
+        Task(
+            name="river_boulder_hard",
+            env_id="MiniHack-River-v0",
+            split="heldout",
+            tier="hard",
+            skill="push several boulders into water to build a longer bridge",
+            goal_text="Reach the down staircase '>'. Water '}' blocks the way. You cannot swim.",
+            hints=(
+                G["explore"],
+                "Boulders ('`') move when you walk into them. Water squares can be filled. The river is wide.",
+                "Push boulders into the water one after another to fill a path, then cross on it to '>'.",
+            ),
+            evidence=_msg(r"push the boulder into the water"),
+            evidence_text="message 'You push the boulder into the water'",
+        ),
     ]
 }
+
+
+# Real-world skills each task exercises (see SKILLS.md). Shown as a filter on evals-viewer.
+_TOOL, _ORDER, _UNDO = "Find and use an unfamiliar tool", "Order steps by dependency", "Avoid irreversible actions"
+_MODAL, _RESOURCE = "Operate modal, multi-step interfaces", "Watch a draining resource"
+_EXPLORE, _BUILD = "Explore before committing", "Change the environment to make a path"
+REAL_SKILLS: dict[str, tuple[str, ...]] = {
+    "key_door": (_ORDER,),
+    "key_door_hard": (_ORDER, _EXPLORE),
+    "lava_potion": (_TOOL, _UNDO, _MODAL),
+    "lava_ring": (_TOOL, _UNDO, _MODAL),
+    "lava_hard": (_TOOL, _UNDO, _MODAL),
+    "corridor_battle": (_RESOURCE,),
+    "corridor_battle_hard": (_RESOURCE, _EXPLORE),
+    "river_boulder": (_EXPLORE, _BUILD),
+    "river_boulder_hard": (_EXPLORE, _BUILD),
+}
+assert set(REAL_SKILLS) == set(TASKS)

@@ -25,7 +25,7 @@ import shlex
 
 from .oracles import solve as oracle_solve
 from .env import TaskEnv
-from .tasks import TASKS
+from .tasks import REAL_SKILLS, TASKS
 
 PKG_DIR = Path(__file__).parent
 # Copied into each image: the engine and verifier only need these.
@@ -139,12 +139,15 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
         version = "1.0.0"
         description = {json.dumps(task.skill)}
         authors = []
-        keywords = ["nethack", "minihack", "{task.split}"]
+        keywords = ["nethack", "minihack", "{task.split}", "{task.tier}"]
 
         [metadata]
         task = "{task.name}"
         seed = {seed}
         split = "{task.split}"
+        tier = "{task.tier}"
+        difficulty = "{task.tier}"
+        skills = {json.dumps(list(REAL_SKILLS[task.name]))}
         hint_level = {hint_level}
         env_id = "{task.env_id}"
         skill = {json.dumps(task.skill)}

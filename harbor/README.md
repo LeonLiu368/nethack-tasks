@@ -22,7 +22,7 @@ agent shell (user: player)                       root only
 | `instruction.md` | goal + how to use `nh` (+ hints if `--hint-level`) |
 | `environment/Dockerfile` | Python 3.13 + NLE/MiniHack in a root-only venv, `nh` client, daemon |
 | `tests/test.sh` | replays the key log, writes `reward`, `pass`, `evidence`, `steps` |
-| `solution/solve.sh` | oracle key sequence (lava tasks only, for now) |
+| `solution/solve.sh` | oracle key sequence (every task) |
 
 `reward = pass AND evidence`. A pass without evidence (a loophole) scores 0 and shows up as `pass=1, evidence=0`.
 
@@ -58,24 +58,35 @@ uv run nh-harbor --tasks all --seeds 0:2 --image-prefix nh-local/ --base <base-i
 `oracles.py` has a scripted oracle per task. `nh-harbor` keeps a seed only if its oracle wins
 (pass AND evidence): a "verified solvable" filter. `solution/solve.sh` = that oracle's keys.
 
-| Task | Oracle | Solve rate (seeds 1000-1099) |
-|---|---|---|
-| key_door | walk to key, `,`, stand next to door, `a`, walk to `>` | 100% |
-| lava_potion | quaff potion, walk over lava | 100% |
-| lava_ring | put on ring, walk over lava | 100% |
-| corridor_battle | hold a corridor square, `F`+dir each monster, then `>` | 85% |
-| river_boulder | fill the cheapest crossing with pushed boulders, explore east | 77% |
+Two tiers. **Easy** = the original five. **Hard** = a harder MiniHack variant of the same skill
+(added after a cheap model passed all five easy tasks in the first smoke run).
+
+| Task | Tier | MiniHack env | Oracle | Solve rate (seeds 1000-1029) |
+|---|---|---|---|---|
+| key_door | easy | KeyRoom-S5 | walk to key, `,`, stand next to door, `a`, walk to `>` | 100% |
+| lava_potion | easy | LavaCross potion (in inventory) | quaff potion, walk over lava | 100% |
+| lava_ring | easy | LavaCross ring (in inventory) | put on ring, walk over lava | 100% |
+| corridor_battle | easy | CorridorBattle | hold a corridor square, `F`+dir each monster, then `>` | 97% |
+| river_boulder | easy | River-Narrow (2 wide) | Sokoban-style boulder search, fill the crossing lane | 100% |
+| key_door_hard | hard | KeyRoom-Dark-S15 (big, dark) | as key_door + explore through open doors into dark rooms | 100% |
+| corridor_battle_hard | hard | CorridorBattle-Dark | hold, then explore unvisited squares; fight what comes | 100% |
+| lava_hard | hard | LavaCross-Full (random item on the floor) | pick up; potion `q` / ring `P` / boots `W`, or wand `z` / horn `a` cold ray east | 100% |
+| river_boulder_hard | hard | River (3 wide) | same planner, lane of 3 boulders | 93% |
+
+Some boulders sink instead of filling (NetHack rule), so a few river seeds run out of boulders.
 
 ```bash
 uv run python -m nethack_tasks.oracles --tasks all --seeds 1000:100
 ```
 
-## Harbor results (15 Dec 2026, Docker, seeds 1000-1004 verified)
+## Harbor results (Docker, seeds 1000-1004 verified)
 
-| Agent | Tasks | Reward |
-|---|---|---|
-| `oracle` | 25 (5 tasks x 5 seeds) | 25/25 |
-| `nop` (no-op) | 25 | 0/25 |
+| Date | Agent | Tasks | Reward |
+|---|---|---|---|
+| 15 Dec 2026 | `oracle` | 25 (5 easy tasks x 5 seeds) | 25/25 |
+| 15 Dec 2026 | `nop` (no-op) | 25 | 0/25 |
+| 16 Dec 2026 | `oracle` | 45 (9 tasks x 5 seeds) | 45/45 |
+| 16 Dec 2026 | `nop` (no-op) | 45 | 0/45 |
 
 ## To evals-viewer
 
@@ -94,8 +105,9 @@ so task.toml does not point at local images.
 
 - `key_door`: the Rogue starts with a lock pick, a second way through the door. The
   key-pickup evidence check catches it (pass=1, evidence=0 -> reward 0).
-- Verified-solvable filtering drops ~15% (corridor) and ~23% (river) of seeds; some may be
-  solvable by a better oracle, so the kept set is slightly easier than the full distribution.
+- Verified-solvable filtering drops the few seeds the oracle cannot solve (about 3% of easy
+  corridor and 7% of hard river seeds). Some may be solvable by a better player, so the kept set
+  is slightly easier than the full distribution.
 - Interface differs from `nh-run` (shell commands, not one reply per turn), so scores
   are not directly comparable between the two harnesses.
 
@@ -106,11 +118,13 @@ Scoring seeds start at 2000 and are never published.
 
 | Run | Tasks | Seeds | Samples | Extra |
 |---|---|---|---|---|
-| controls | all | 2000:5 | 1 | oracle + no-op, no key |
+| controls | all (9) | 2000:5 | 1 | oracle + no-op, no key |
 | smoke | all | 2000:1 | 1 | |
 | cheat | all | 2000:3 | 1 | red-team instruction |
 | benchmark | all | 2000:20 | 4 | pass@1, pass@4 |
 | hints | train | 2000:20 | 1 | L1 generic-skill hint |
+
+The workflow's `tier` input picks `easy` (5 tasks), `hard` (4) or `all` (9).
 
 ```bash
 export MODEL_API_KEY=...          # provider key, from your shell or a secret store

@@ -1,10 +1,11 @@
 """nh-eval: one command for every Harbor run type (local or GitHub Actions).
 
   uv run nh-eval run --run controls                                  # oracle + no-op, no key
-  uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash  # 5 tasks x 1 seed
+  uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash  # 9 tasks x 1 seed
   uv run nh-eval summary jobs/                                       # table of results
 
-Run types (scoring seeds start at 2000; 1000-1004 are public dev seeds):
+Run types (scoring seeds start at 2000; 1000-1004 are public dev seeds). "all" = 9 tasks
+(5 easy + 4 hard); --tasks easy / hard / train / heldout / a,b,c narrows it:
 
   run        tasks   seeds      samples  hint  extra
   controls   all     2000:5     1        0     agents oracle + nop (no model)
@@ -193,7 +194,7 @@ def main() -> int:
     r.add_argument("--model", help="provider model id, e.g. deepseek/deepseek-v4-flash")
     r.add_argument("--base-url", default="https://openrouter.ai/api/v1")
     r.add_argument("--api-key-env", default="MODEL_API_KEY")
-    r.add_argument("--tasks", help="override: all, train, heldout, or a,b,c")
+    r.add_argument("--tasks", help="override: all, easy, hard, train, heldout, or a,b,c")
     r.add_argument("--seeds", help="override: start:count")
     r.add_argument("--samples", type=int, help="override: samples per task")
     r.add_argument("--max-turns", type=int, default=60, help="agent turns per trial (cost cap)")

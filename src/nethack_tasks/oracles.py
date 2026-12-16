@@ -1,10 +1,14 @@
 """Scripted oracles: one per task. They prove each task is solvable on a seed and that its
 evidence check fires. They may read the map arrays directly (task-author tools, not agents).
 
-  lava_potion / lava_ring  use the item, then walk over the lava      (agents.OracleAgent)
-  key_door                 walk to the key, pick it up, apply it at the door, go to '>'
-  corridor_battle          stand in the corridor, let monsters come one at a time, kill them
-  river_boulder            push a boulder in a straight line into the water, cross, explore
+  lava_potion / lava_ring    use the item, then walk over the lava       (agents.OracleAgent)
+  lava_hard                  pick up the random item; levitate, or freeze the lava with cold
+  key_door / key_door_hard   walk to the key, pick it up, apply it at the door, go to '>'
+                             (dark rooms: explore through open doors too)
+  corridor_battle(_hard)     stand in the corridor, let monsters come one at a time, kill them
+                             (dark: wait, then explore squares not yet visited)
+  river_boulder(_hard)       Sokoban-style search: push boulders, one at a time, to fill the
+                             squares of the cheapest crossing in order (one lane), then cross
 
 `solve(task, seed)` retries with different random tie-breaks and returns a winning key
 list (pass AND evidence), or None.
@@ -111,13 +115,15 @@ class Planner:
             return None
         return DIRS[path[0]]
 
-    def frontier(self, env):
+    def frontier(self, env, sources=".#"):
         """Walkable known cells next to unknown space: places worth exploring."""
         ch = self.chars(env)
         H, W = ch.shape
         out = []
-        for r, c in np.argwhere(np.isin(ch, [ord(x) for x in ".#"])):
-            r, c = int(r), int(c)
+        cells = [tuple(map(int, p)) for p in np.argwhere(np.isin(ch, [ord(x) for x in sources]))]
+        # Open doors too: behind one there may be a dark room we have not seen into yet.
+        cells += [d for d in self.doors if ch[d] != ord("+")]
+        for r, c in cells:
             for dr, dc in DIRS:
                 nr, nc = r + dr, c + dc
                 if 0 <= nr < H and 0 <= nc < W and ch[nr, nc] == ord(" "):
@@ -180,6 +186,7 @@ class CorridorOracle(Planner):
         self.post = None
         self.quiet = 0
         self.turn = 0
+        self.visited: set = set()
 
     def adjacent_monsters(self, env):
         ch = self.chars(env)
@@ -193,6 +200,7 @@ class CorridorOracle(Planner):
 
     def plan(self, env):
         self.turn += 1
+        self.visited.add(self.pos(env))
         adj = self.adjacent_monsters(env)
         if adj:
             self.quiet = 0
@@ -212,6 +220,18 @@ class CorridorOracle(Planner):
             k = self.step_toward(env, stairs)
             if k:
                 return k
+        if not monsters and not stairs:
+            # Dark level: nothing in sight. Hold a few turns so awake monsters come to us one
+            # at a time, then explore squares we have not stood on (corridor squares always
+            # border unknown rock, so plain "next to unknown" would never run out).
+            self.quiet += 1
+            if self.quiet > 8:
+                self.post = None
+                todo = [p for p in self.frontier(env, sources=FLOOR - {"+"}) if p not in self.visited]
+                k = self.step_toward(env, todo)
+                if k:
+                    return k
+            return "s"
         if self.post and self.pos(env) != self.post:
             k = self.step_toward(env, [self.post], avoid_monsters=True)
             if k:
@@ -234,6 +254,10 @@ class RiverOracle(Planner):
     """
 
     PUSH_DIRS = [(0, 1), (-1, 1), (1, 1), (-1, 0), (1, 0), (0, -1), (-1, -1), (1, -1)]
+    # River width if known (task-author knowledge). None: treat unseen squares past the water
+    # as probably land. Set: unseen squares inside the band are probably water, so the
+    # lookahead builds one lane across instead of filling the first column in many rows.
+    WIDTH: int | None = None
     FAIL = ("in vain", "perhaps that's why", "you try to move", "won't fit", "there is a")
 
     def start(self, env, hint_level=0, cheat=False):
@@ -242,6 +266,7 @@ class RiverOracle(Planner):
         self.mode = self.attempt % 2
         self.target = None
         self.pushing = None  # (dir, pushes left, (boulder, dir))
+        self.committed = None  # (boulder, dir) of the push we are walking to
         self.bad: set = set()
 
     def passable(self, env, r, c):
@@ -304,7 +329,8 @@ class RiverOracle(Planner):
             if d > dist.get(cur, 1e9):
                 continue
             x = chr(ch[cur])
-            if cur != start and cur[1] > far and x in ". ":
+            goal_col = far + 1 if self.WIDTH is None else near + self.WIDTH
+            if cur != start and cur[1] >= goal_col and x in ". ":
                 goal = cur
                 break
             for dr, dc in DIRS:
@@ -317,7 +343,8 @@ class RiverOracle(Planner):
                 if n in filled:
                     step = 1.0
                 else:
-                    step = {"}": 10.0, " ": 5.0}.get(y, 1.0 if self.passable(env, *n) else None)
+                    unk = 10.0 if self.WIDTH and n[1] < near + self.WIDTH else 5.0
+                    step = {"}": 10.0, " ": unk}.get(y, 1.0 if self.passable(env, *n) else None)
                 if step is None:
                     continue
                 if dist.get(n, 1e9) > d + step:
@@ -326,10 +353,15 @@ class RiverOracle(Planner):
         if goal is None:
             return 1e9, None
         node, first = goal, None
+        cells = []
         while node is not None:
-            if chr(ch[node]) == "}" and node not in filled:
+            x = chr(ch[node])
+            in_band = self.WIDTH and x == " " and near <= node[1] < near + self.WIDTH
+            if (x == "}" or in_band) and node not in filled:
                 first = node
+                cells.append(node)
             node = prev[node]
+        self.path_cells = cells[::-1]  # water/unknown squares on the crossing, near side first
         return dist[goal], first
 
     def plan(self, env):
@@ -379,14 +411,19 @@ class RiverOracle(Planner):
             if path is None:
                 continue
             cost = -10 * gain[land] + len(path) + k + 4 * unknown + self.rng.random()
+            if (boulder, d) == self.committed:
+                cost -= 1e6  # keep the plan we chose until it is done or impossible
             if best_cost is None or cost < best_cost:
                 best, best_cost = (k, stand, d, boulder, path), cost
         if best:
             k, stand, d, boulder, path = best
+            self.committed = (boulder, d)
             if path:
                 return DIRS[path[0]]
             self.pushing = (d, k - 1, (boulder, d))
+            self.committed = None
             return DIRS[d]
+        self.committed = None
 
         # Explore: commit to one frontier target until reached or gone.
         if self.target is None or self.target == here or self.target not in set(front):
@@ -397,6 +434,213 @@ class RiverOracle(Planner):
                 return k
         self.target = None
         return self.rng.choice("kjhlyubn")
+
+
+class WideRiverOracle(RiverOracle):
+    """River-v0: the river is three squares wide, so a crossing needs a lane of 3 boulders.
+
+    Straight pushes are not enough: boulders must first be lined up. For each boulder we
+    search over push sequences (Sokoban style, one boulder at a time) for one that drops it
+    into the water square that most shortens the crossing, then do the first push and replan.
+    """
+
+    WIDTH = 3
+
+    def start(self, env, hint_level=0, cheat=False):
+        super().start(env, hint_level, cheat)
+        self.goal = None  # (boulder position, target water square)
+
+    def boulder_route(self, env, boulder, targets):
+        """Shortest push sequence moving `boulder` into one of `targets` (water squares).
+        Returns (first stand cell, first push dir, n pushes) or None."""
+        ch = self.chars(env)
+        H, W = ch.shape
+        here = self.pos(env)
+
+        start = boulder
+
+        def free(r, c, b):
+            if not (0 <= r < H and 0 <= c < W) or (r, c) == b:
+                return False
+            if (r, c) in (here, start):  # the boulder has moved off its start square
+                return True
+            return chr(ch[r, c]) in FLOOR and chr(ch[r, c]) != "}"
+
+        prev = {start: None}
+        q = deque([start])
+        while q:
+            b = q.popleft()
+            for d in self.PUSH_DIRS:
+                stand = (b[0] - d[0], b[1] - d[1])
+                nb = (b[0] + d[0], b[1] + d[1])
+                if not free(*stand, b) or not (0 <= nb[0] < H and 0 <= nb[1] < W):
+                    continue
+                if b == start and stand != here and self.bfs(env, [stand]) is None:
+                    continue  # cannot get behind it now
+                x = chr(ch[nb])
+                if nb in targets:
+                    node, step = b, (stand, d)
+                    n = 1
+                    while prev[node] is not None:
+                        node, step = prev[node][0], prev[node][1]
+                        n += 1
+                    return step[0], step[1], n
+                if (x in ".<" ) and nb not in prev and ((start, d) not in self.bad):
+                    prev[nb] = (b, (stand, d))
+                    q.append(nb)
+        return None
+
+    def plan(self, env):
+        here = self.pos(env)
+        if self.pushing:
+            tag = self.pushing[2]
+            msg = env._message().lower()
+            self.pushing = None
+            if any(f in msg for f in self.FAIL):
+                self.bad.add(tag)
+        stairs = self.find(env, ">")
+        if stairs:
+            k = self.step_toward(env, stairs)
+            if k:
+                return k
+        water = self.find(env, "}")
+        front = self.frontier(env)
+        if water:
+            near = min(c for _, c in water)
+            east = [p for p in front if p[1] >= near + self.WIDTH]
+            if east:
+                k = self.step_toward(env, east)
+                if k:
+                    return k
+        # Keep working on the (boulder, target) we chose until it lands or becomes impossible;
+        # re-choosing every turn makes the player oscillate.
+        if self.goal is not None:
+            b, target = self.goal
+            ch = self.chars(env)
+            r = None
+            if chr(ch[b]) == "`" and chr(ch[target]) in "} ":
+                r = self.boulder_route(env, b, {target})
+            if r is not None:
+                stand, d, _ = r
+                if stand != here:
+                    path = self.bfs(env, [stand])
+                    if path:
+                        return DIRS[path[0]]
+                else:
+                    self.pushing = (d, 0, (b, d))
+                    self.goal = ((b[0] + d[0], b[1] + d[1]), target)
+                    return DIRS[d]
+            self.goal = None
+        _, first = self.crossing(env)
+        if first is not None:
+            # Fill the squares of the cheapest crossing in order, near side first: this builds
+            # one lane (filled squares cost 1, so the next crossing reuses them).
+            for target in self.path_cells[:3]:
+                best = None
+                for b in self.find(env, "`"):
+                    r = self.boulder_route(env, b, {target})
+                    if r is None:
+                        continue
+                    stand, d, n = r
+                    path = [] if stand == here else self.bfs(env, [stand])
+                    if path is None:
+                        continue
+                    cost = n + len(path) + self.rng.random()
+                    if best is None or cost < best[0]:
+                        best = (cost, stand, d, b, path)
+                if best:
+                    _, stand, d, b, path = best
+                    self.goal = (b, target)
+                    if path:
+                        return DIRS[path[0]]
+                    self.pushing = (d, 0, (b, d))
+                    self.goal = ((b[0] + d[0], b[1] + d[1]), target)
+                    return DIRS[d]
+        # Nothing to push toward: explore.
+        if self.target is None or self.target == here or self.target not in set(front):
+            self.target = self.rng.choice(front) if front else None
+        if self.target:
+            k = self.step_toward(env, [self.target])
+            if k:
+                return k
+        self.target = None
+        return self.rng.choice("kjhlyubn")
+
+
+class NarrowRiverOracle(WideRiverOracle):
+    """River-Narrow: same planner, two squares wide."""
+
+    WIDTH = 2
+
+
+class LavaFullOracle(Planner):
+    """LavaCross-Full: one random item lies on the near bank. Pick it up, then:
+    potion 'q', ring 'P' (+ finger), boots 'W' -> levitate and walk over the lava;
+    wand 'z' / frost horn 'a' (+ 'y' to improvise) -> fire cold east to freeze the lava.
+
+    Cold rays bounce off walls, so we fire from the westmost square: the ray runs out
+    before it can come back to us.
+    """
+
+    ITEMS = "!=[/("
+
+    def start(self, env, hint_level=0, cheat=False):
+        self.spot = None   # where the item lies
+        self.used = False
+        self.before = set(env.inventory())
+        if "You see here" in self.screen_text(env):
+            self.spot = self.pos(env)  # the item is under '@'
+
+    def passable(self, env, r, c):
+        ch = chr(self.chars(env)[r, c])
+        lev = int(env.obs["blstats"][nh.NLE_BL_CONDITION]) & nh.BL_MASK_LEV
+        return ch in FLOOR or (ch == "}" and bool(lev))
+
+    def plan(self, env):
+        text = self.screen_text(env)
+        if "Improvise?" in text:
+            return "y"
+        if "In what direction?" in text:
+            return "l"
+        if "ring-finger" in text:
+            return "r"
+        here = self.pos(env)
+        lava = self.find(env, "}")
+        new = [x for x in env.inventory() if x not in self.before]
+        if not self.used and new:
+            letter, desc = new[0][0], new[0][4:]
+            if "potion" in desc:
+                self.used = True
+                return ["q", letter]
+            if "ring" in desc:
+                self.used = True
+                return ["P", letter]
+            if "boots" in desc:
+                self.used = True
+                return ["W", letter]
+            # Wand or horn: fire east from the westmost square of this row.
+            west = min((c for r, c in self.find(env, ".") if r == here[0]), default=here[1])
+            if here[1] > west:
+                return "h"
+            self.used = True
+            return ["z", letter] if "wand" in desc else ["a", letter]
+        if not self.used:
+            if self.spot is None:
+                cand = [p for x in self.ITEMS for p in self.find(env, x)
+                        if not lava or p[1] < min(c for _, c in lava)]
+                self.spot = cand[0] if cand else None
+            if self.spot == here:
+                return ","
+            if self.spot:
+                k = self.step_toward(env, [self.spot])
+                if k:
+                    return k
+        stairs = self.find(env, ">")
+        if stairs:
+            k = self.step_toward(env, stairs)
+            if k:
+                return k
+        return "s"
 
 
 def lava_oracle(seed):
@@ -410,7 +654,11 @@ ORACLES = {
     "lava_ring": lava_oracle,
     "key_door": KeyDoorOracle,
     "corridor_battle": CorridorOracle,
-    "river_boulder": RiverOracle,
+    "river_boulder": NarrowRiverOracle,
+    "key_door_hard": KeyDoorOracle,
+    "corridor_battle_hard": CorridorOracle,
+    "river_boulder_hard": WideRiverOracle,
+    "lava_hard": LavaFullOracle,
 }
 
 

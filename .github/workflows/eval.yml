@@ -21,6 +21,11 @@ on:
         description: "OpenAI-compatible endpoint"
         type: string
         default: "https://openrouter.ai/api/v1"
+      tier:
+        description: "Which tasks: easy (original 5), hard (4 harder variants), or all"
+        type: choice
+        options: [all, easy, hard]
+        default: all
       max_turns:
         description: "Max agent turns per trial (caps cost)"
         type: string
@@ -54,12 +59,21 @@ jobs:
       - id: p
         env:
           RUN: ${{ inputs.run }}
+          TIER: ${{ inputs.tier }}
         run: |
-          if [ "$RUN" = hints ]; then
-            echo 'tasks=["key_door","lava_potion","corridor_battle"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'tasks=["key_door","lava_potion","corridor_battle","lava_ring","river_boulder"]' >> "$GITHUB_OUTPUT"
-          fi
+          # Keep in sync with src/nethack_tasks/tasks.py (split / tier of each task).
+          easy_train='"key_door","lava_potion","corridor_battle"'
+          easy_held='"lava_ring","river_boulder"'
+          hard_train='"key_door_hard","corridor_battle_hard"'
+          hard_held='"lava_hard","river_boulder_hard"'
+          case "$TIER" in
+            easy) train=$easy_train; held=$easy_held ;;
+            hard) train=$hard_train; held=$hard_held ;;
+            *) train="$easy_train,$hard_train"; held="$easy_held,$hard_held" ;;
+          esac
+          if [ "$RUN" = hints ]; then list=$train; else list="$train,$held"; fi
+          echo "tasks=[$list]" >> "$GITHUB_OUTPUT"
+          echo "tasks: [$list]"
 
   run:
     needs: plan

@@ -29,9 +29,9 @@ uv run nh-run --agent llm --model <id> --tasks all --seeds 1000:1 --workers 1 --
 uv run nh-analyze results/smoke.jsonl
 ```
 
-Oracles now exist for all five tasks (`oracles.py`). Solve rate on seeds 1000-1099: 100% for
-`key_door`, `lava_potion`, `lava_ring`; 85% `corridor_battle`; 77% `river_boulder`. Harbor exports
-keep only oracle-solved seeds ("verified solvable"); see [harbor/README.md](harbor/README.md).
+Oracles exist for all nine tasks (5 easy + 4 hard, `oracles.py`). Solve rate on seeds 1000-1029:
+93% `river_boulder_hard`, 97% `corridor_battle`, 100% for the rest. Harbor exports keep only
+oracle-solved seeds ("verified solvable"); see [harbor/README.md](harbor/README.md).
 
 ## R2 Hint ladder: generic first
 
