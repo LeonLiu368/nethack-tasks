@@ -36,6 +36,10 @@ DOCKERFILE = """\
 ARG BASE=python:3.13-slim
 FROM ${BASE}
 
+# tmux: Harbor's terminus-2 agent drives the shell through it (skipped if the base has it).
+RUN command -v tmux >/dev/null || (apt-get update \\
+ && apt-get install -y --no-install-recommends tmux && rm -rf /var/lib/apt/lists/*)
+
 # Game stack in a root-only venv: the agent cannot import NLE to rehearse moves.
 RUN [ -x /opt/nh/venv/bin/python ] || python -m venv /opt/nh/venv
 # minihack's setup.py calls `git` and only tolerates it failing, not missing: stub it.

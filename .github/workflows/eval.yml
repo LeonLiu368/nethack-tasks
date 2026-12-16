@@ -1,0 +1,119 @@
+# Run the NetHack Harbor tasks on GitHub's runners. Start it from the Actions tab
+# ("Eval" -> "Run workflow"). One job per task runs in parallel; a last job merges results.
+#
+# Model runs need a repo secret MODEL_API_KEY (Settings -> Secrets and variables -> Actions).
+# `controls` needs no key. Run types are defined in src/nethack_tasks/ci.py.
+name: Eval
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Run type"
+        type: choice
+        options: [controls, smoke, cheat, benchmark, hints]
+        default: smoke
+      model:
+        description: "Model id at the provider, e.g. deepseek/deepseek-v4-flash (empty for controls)"
+        type: string
+        default: ""
+      base_url:
+        description: "OpenAI-compatible endpoint"
+        type: string
+        default: "https://openrouter.ai/api/v1"
+      max_turns:
+        description: "Max agent turns per trial (caps cost)"
+        type: string
+        default: "60"
+      seeds:
+        description: "Optional override, start:count (scoring seeds start at 2000)"
+        type: string
+        default: ""
+      samples:
+        description: "Optional override: samples per task"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+  HARBOR_VERSION: "0.28.0"
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tasks: ${{ steps.p.outputs.tasks }}
+    steps:
+      - id: p
+        env:
+          RUN: ${{ inputs.run }}
+        run: |
+          if [ "$RUN" = hints ]; then
+            echo 'tasks=["key_door","lava_potion","corridor_battle"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'tasks=["key_door","lava_potion","corridor_battle","lava_ring","river_boulder"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  run:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        task: ${{ fromJSON(needs.plan.outputs.tasks) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv tool install "harbor==${HARBOR_VERSION}"
+      - name: Run ${{ inputs.run }} on ${{ matrix.task }}
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+          RUN: ${{ inputs.run }}
+          TASK: ${{ matrix.task }}
+          MODEL: ${{ inputs.model }}
+          BASE_URL: ${{ inputs.base_url }}
+          MAX_TURNS: ${{ inputs.max_turns }}
+          SEEDS: ${{ inputs.seeds }}
+          SAMPLES: ${{ inputs.samples }}
+        run: |
+          args=(--run "$RUN" --tasks "$TASK" --base-url "$BASE_URL" --max-turns "$MAX_TURNS")
+          if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
+          if [ -n "$SEEDS" ]; then args+=(--seeds "$SEEDS"); fi
+          if [ -n "$SAMPLES" ]; then args+=(--samples "$SAMPLES"); fi
+          uv run nh-eval run "${args[@]}"
+      - name: Summary
+        if: always()
+        run: uv run nh-eval summary jobs || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: jobs-${{ inputs.run }}-${{ matrix.task }}
+          path: jobs/
+          retention-days: 30
+          if-no-files-found: warn
+
+  summary:
+    needs: run
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: jobs-${{ inputs.run }}-*
+          path: jobs
+          merge-multiple: true
+      - name: Results table
+        run: uv run nh-eval summary jobs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-${{ inputs.run }}
+          path: jobs/
+          retention-days: 90
