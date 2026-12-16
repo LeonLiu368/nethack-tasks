@@ -138,7 +138,8 @@ trajectories; `--task-version 1` rebuilds the original tasks exactly. v2 changes
 | What | v1 | v2 |
 |---|---|---|
 | river_boulder_hard key budget | 350 | 650 (oracle needs 141-326 and knows the map) |
-| corridor_battle_hard L3 hint | "stay in the corridor, wait" | matches the oracle: hold the corridor, attack with `F` + direction, don't chase |
+| river_boulder key budget | 350 | 700 (oracle needs 49-343) |
+| corridor_battle(_hard) L3 hint | "stay in the corridor, wait" | matches the oracle: hold the corridor, attack with `F` + direction, don't chase |
 | instruction.md | key budget only | also states the agent turn limit (`--max-turns`, default 150) |
 | instruction.md | - | says to quote shell-special keys (`nh ';'`, `nh '<'`) |
 
