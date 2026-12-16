@@ -66,6 +66,8 @@ def cmd_run(a) -> int:
     for k in ("tasks", "seeds", "samples"):
         if getattr(a, k):
             p[k] = getattr(a, k)
+    if a.hint_level is not None:
+        p["hint"] = a.hint_level
     if a.run != "controls" and not a.model:
         sys.exit("--model is required for model runs (e.g. deepseek/deepseek-v4-flash)")
     if a.run != "controls" and not os.environ.get(a.api_key_env):
@@ -88,7 +90,7 @@ def cmd_run(a) -> int:
             sh(common + ["-a", agent, "--job-name", f"controls-{agent}-{slug(p['tasks'])}"])
         return 0
 
-    job = f"{a.run}-{slug(a.model)}-{slug(p['tasks'])}"
+    job = f"{a.run}-{slug(a.model)}-{slug(p['tasks'])}" + (f"-h{p['hint']}" if p["hint"] else "")
     cmd = common + [
         "-a", "terminus-2", "-m", f"openai/{a.model}", "--base-url", a.base_url,
         "--api-key-name", a.api_key_env, "-k", str(p["samples"]), "--job-name", job,
@@ -205,6 +207,8 @@ def main() -> int:
     r.add_argument("--tasks", help="override: all, easy, hard, train, heldout, or a,b,c")
     r.add_argument("--seeds", help="override: start:count")
     r.add_argument("--samples", type=int, help="override: samples per task")
+    r.add_argument("--hint-level", type=int, choices=[0, 1, 2, 3],
+                   help="override: hints shown (1 generic skill, 2 game terms, 3 exact steps)")
     r.add_argument("--max-turns", type=int, default=60, help="agent turns per trial (cost cap)")
     r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
     r.add_argument("--agent-timeout-min", type=float, default=TASK_AGENT_MIN,
