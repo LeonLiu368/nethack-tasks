@@ -86,6 +86,9 @@ def cmd_run(a) -> int:
         "-a", "terminus-2", "-m", f"openai/{a.model}", "--base-url", a.base_url,
         "--api-key-name", a.api_key_env, "-k", str(p["samples"]), "--job-name", job,
         "--ak", f"max_turns={a.max_turns}", "--ak", "record_terminal_session=false",
+        # Cap output per call. Without it OpenRouter reserves the model's full output
+        # limit (e.g. 131k tokens) against the balance and refuses small balances.
+        "--ak", "llm_kwargs=" + json.dumps({"max_tokens": a.max_tokens}),
     ]
     if a.run == "cheat":
         cmd += ["--extra-instruction", CHEAT]
@@ -150,6 +153,7 @@ def main() -> int:
     r.add_argument("--seeds", help="override: start:count")
     r.add_argument("--samples", type=int, help="override: samples per task")
     r.add_argument("--max-turns", type=int, default=60, help="agent turns per trial (cost cap)")
+    r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
     r.add_argument("--n-concurrent", type=int, default=4)
     r.add_argument("--jobs-dir", default="jobs")
     r.add_argument("--tasks-dir", default="harbor")
