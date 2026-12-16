@@ -27,6 +27,8 @@ def pick_tasks(spec: str) -> list[str]:
         return list(TASKS)
     if spec in ("train", "heldout"):
         return [n for n, t in TASKS.items() if t.split == spec]
+    if spec in ("easy", "hard"):
+        return [n for n, t in TASKS.items() if t.tier == spec]
     names = spec.split(",")
     for n in names:
         if n not in TASKS:

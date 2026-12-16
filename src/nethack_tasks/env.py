@@ -87,11 +87,12 @@ class StepResult:
 class TaskEnv:
     def __init__(self, task: Task):
         self.task = task
-        kwargs = {"observation_keys": OBS_KEYS}
-        if task.max_steps is not None:
-            kwargs["max_episode_steps"] = task.max_steps
-        self.env = gym.make(task.env_id, **kwargs)
+        self.env = gym.make(task.env_id, observation_keys=OBS_KEYS)
         u = self.env.unwrapped
+        if task.max_steps is not None:
+            # Not via gym.make(max_episode_steps=...): gymnasium keeps that argument for its own
+            # TimeLimit wrapper and NLE's internal limit stays at the env default.
+            u._max_episode_steps = task.max_steps
         if task.keyboard == "full":
             # Set after construction: some MiniHack envs (lava, levitate) ignore actions=.
             u.actions = full_keyboard()

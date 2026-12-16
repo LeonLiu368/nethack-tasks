@@ -13,6 +13,15 @@ Short NetHack tasks (via MiniHack) with a **program-checked pass** and a separat
 | `lava_ring` | held-out | same obstacle, new item + verb (near transfer) | reach `>` | levitation flag set |
 | `river_boulder` | held-out | push boulders into water (far transfer) | reach `>` | "push the boulder into the water" |
 
+**Hard tier** (a harder MiniHack variant of the same skill; added because a cheap model passed all five above):
+
+| task | split | what is harder | skill evidence |
+|---|---|---|---|
+| `key_door_hard` | train | big dark rooms: you must search for the key and the stairs | key picked up |
+| `corridor_battle_hard` | train | dark: monsters are visible only when next to you | "You kill …" message |
+| `lava_hard` | held-out | random item on the floor (potion, ring, boots, wand or horn); each needs a different command | levitation flag, or "the lava cools" |
+| `river_boulder_hard` | held-out | river is 3 wide: line up 3 boulders in one lane | "push the boulder into the water" |
+
 Every level is randomly generated per seed. Same seed = same level.
 Seeds `0..999` are for development, `1000+` for evaluation.
 
