@@ -63,12 +63,21 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tasks: ${{ steps.p.outputs.tasks }}
+      scoring: ${{ steps.p.outputs.scoring }}
     steps:
       - id: p
         env:
           RUN: ${{ inputs.run }}
           TIER: ${{ inputs.tier }}
+          SEEDS: ${{ inputs.seeds }}
         run: |
+          # Scoring seeds (2100+) must never be published. Logs and artifacts of a public
+          # repo are public, so scoring runs print no transcripts and upload only sealed jobs.
+          start="${SEEDS%%:*}"
+          if [ -z "$start" ]; then case "$RUN" in benchmark|hints) start=2100 ;; *) start=2000 ;; esac; fi
+          if [ "$start" -ge 2100 ]; then scoring=true; else scoring=false; fi
+          echo "scoring=$scoring" >> "$GITHUB_OUTPUT"
+          echo "scoring seeds: $scoring"
           # Keep in sync with src/nethack_tasks/tasks.py (split / tier of each task).
           easy_train='"key_door","lava_potion","corridor_battle"'
           easy_held='"lava_ring","river_boulder"'
@@ -120,18 +129,32 @@ jobs:
         if: always()
         run: uv run nh-eval summary jobs || true
       - name: Transcripts
-        if: always()
+        if: always() && needs.plan.outputs.scoring != 'true'
         run: uv run nh-eval transcript jobs || true
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && needs.plan.outputs.scoring != 'true'
         with:
           name: jobs-${{ inputs.run }}-${{ matrix.task }}
           path: jobs/
           retention-days: 30
           if-no-files-found: warn
+      - name: Seal jobs (scoring seeds)
+        if: always() && needs.plan.outputs.scoring == 'true'
+        env:
+          RESULTS_KEY: ${{ secrets.RESULTS_KEY }}
+        run: |
+          if [ -z "$RESULTS_KEY" ]; then echo "::error::scoring run needs the RESULTS_KEY secret"; exit 1; fi
+          mkdir -p sealed
+          tar czf - jobs | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:RESULTS_KEY -out "sealed/${{ matrix.task }}.tar.gz.enc"
+      - uses: actions/upload-artifact@v4
+        if: always() && needs.plan.outputs.scoring == 'true'
+        with:
+          name: sealed-${{ inputs.run }}-${{ matrix.task }}
+          path: sealed/
+          retention-days: 90
 
   summary:
-    needs: run
+    needs: [plan, run]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -139,13 +162,27 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - run: uv sync --frozen
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.scoring != 'true'
         with:
           pattern: jobs-${{ inputs.run }}-*
           path: jobs
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.scoring == 'true'
+        with:
+          pattern: sealed-${{ inputs.run }}-*
+          path: sealed
+          merge-multiple: true
+      - name: Unseal (scoring seeds)
+        if: needs.plan.outputs.scoring == 'true'
+        env:
+          RESULTS_KEY: ${{ secrets.RESULTS_KEY }}
+        run: |
+          for f in sealed/*.enc; do openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESULTS_KEY -in "$f" | tar xzf -; done
       - name: Results table
         run: uv run nh-eval summary jobs
       - uses: actions/upload-artifact@v4
+        if: needs.plan.outputs.scoring != 'true'
         with:
           name: results-${{ inputs.run }}
           path: jobs/

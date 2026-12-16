@@ -145,5 +145,15 @@ One job per task runs in parallel, and the "summary" job posts a results table.
 Job folders are saved as the `results-<run>` artifact, ready for `evals-viewer add harbor`.
 Model runs need the repo secret `MODEL_API_KEY`.
 
+**Scoring seeds (2100+) stay private, even in a public repo.** Benchmark and hints runs (or any
+run with seeds from 2100) print no transcripts and upload no readable job folders. Each job's
+folders are encrypted with the repo secret `RESULTS_KEY` and uploaded as `sealed-<run>-<task>`;
+the summary job decrypts them only to print the results table. The save-results workflow skips
+them. To read one locally:
+
+```
+openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESULTS_KEY -in <task>.tar.gz.enc | tar xzf -
+```
+
 Tested here with a fake OpenAI-compatible server: terminus-2 played `lava_potion` through
 `nh` (reward 1), and its attempt to read the seed was denied.
