@@ -24,19 +24,20 @@ on:
         description: "Model ids at the provider, comma-separated, e.g. deepseek/deepseek-v4-flash,qwen/qwen3.7-plus (empty for controls)"
         type: string
         default: ""
-      base_url:
-        description: "OpenAI-compatible endpoint"
-        type: string
-        default: "https://openrouter.ai/api/v1"
       tier:
         description: "Which tasks: easy (original 5), hard (4 harder variants), or all"
         type: choice
         options: [all, easy, hard]
         default: all
       max_turns:
-        description: "Max agent turns per trial (caps cost)"
+        description: "Max agent turns per trial (caps cost; v2 tasks tell the agent)"
         type: string
-        default: "60"
+        default: "150"
+      task_version:
+        description: "Task version: 2 current, 1 original (before the Dec 16 fixes)"
+        type: choice
+        options: ["2", "1"]
+        default: "2"
       max_tokens:
         description: "Max output tokens per model call (caps cost)"
         type: string
@@ -116,14 +117,14 @@ jobs:
           SAMPLES: ${{ matrix.samples }}
           HINT: ${{ matrix.hint }}
           LABEL: ${{ matrix.label }}
-          BASE_URL: ${{ inputs.base_url }}
           MAX_TURNS: ${{ inputs.max_turns }}
+          TASK_VERSION: ${{ inputs.task_version }}
           MAX_TOKENS: ${{ inputs.max_tokens }}
           AGENT_TIMEOUT: ${{ inputs.agent_timeout }}
         run: |
           args=(--run "$RUN" --tasks "$TASKS" --seeds "$SEEDS" --samples "$SAMPLES" --hint-level "$HINT"
-                --job-label "$LABEL" --n-concurrent "$TRIALS_AT_ONCE" --base-url "$BASE_URL"
-                --max-turns "$MAX_TURNS" --max-tokens "$MAX_TOKENS" --agent-timeout-min "$AGENT_TIMEOUT")
+                --job-label "$LABEL" --n-concurrent "$TRIALS_AT_ONCE"
+                --max-turns "$MAX_TURNS" --task-version "$TASK_VERSION" --max-tokens "$MAX_TOKENS" --agent-timeout-min "$AGENT_TIMEOUT")
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
           uv run nh-eval run "${args[@]}"
       - name: Summary

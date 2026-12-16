@@ -132,6 +132,19 @@ The "Save results" workflow is a backstop: it runs after each Eval run, does not
 
 The workflow's `tier` input picks `easy` (5 tasks), `hard` (4) or `all` (9).
 
+**Task versions.** `--task-version 2` (default) applies the Dec 16 fixes found by reading v1
+trajectories; `--task-version 1` rebuilds the original tasks exactly. v2 changes:
+
+| What | v1 | v2 |
+|---|---|---|
+| river_boulder_hard key budget | 350 | 650 (oracle needs 141-326 and knows the map) |
+| corridor_battle_hard L3 hint | "stay in the corridor, wait" | matches the oracle: hold the corridor, attack with `F` + direction, don't chase |
+| instruction.md | key budget only | also states the agent turn limit (`--max-turns`, default 150) |
+| instruction.md | - | says to quote shell-special keys (`nh ';'`, `nh '<'`) |
+
+The version travels in `config.json`, so the game and the verifier use the same budget.
+The workflow uses OpenRouter; `nh-eval run --base-url` picks another endpoint locally.
+
 ```bash
 export MODEL_API_KEY=...          # provider key, from your shell or a secret store
 uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash   # OpenRouter by default

@@ -25,7 +25,7 @@ import shlex
 
 from .oracles import solve as oracle_solve
 from .env import TaskEnv
-from .tasks import REAL_SKILLS, TASKS
+from .tasks import LATEST_VERSION, REAL_SKILLS, get_task
 
 PKG_DIR = Path(__file__).parent
 # Copied into each image: the engine and verifier only need these.
@@ -100,9 +100,19 @@ Map legend: `@` is you. `.` floor. `|` and `-` walls. `+` door. `>` stairs down.
 Movement: `k` north, `j` south, `h` west, `l` east, `y` `u` `b` `n` diagonals."""
 
 
-def instruction(task, budget: int, hint_level: int) -> str:
+def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns: int = 150) -> str:
     hints = task.hints[:hint_level]
     hint_md = ("\n## Hints\n" + "\n".join(f"- {h}" for h in hints) + "\n") if hints else ""
+    # v2: quote shell-special keys (v1 agents lost turns to `nh ;` and `nh <`), and state the
+    # agent turn limit, which the harness enforces (terminus-2 max_turns).
+    quote = ("" if version < 2 else
+             "\n  Put every key that is not a letter or digit in single quotes, or the shell may eat it:\n"
+             "  `nh ';'`, `nh '<'`, `nh '#'`, `nh ','`. The quote key itself: `nh \"'\"`.")
+    turns = ("" if version < 2 else
+             f"\n- You have {max_turns} turns. A turn is one reply from you, however many commands it runs.\n"
+             "  After the last turn you are stopped, even if key presses are left.")
+    ends = ("The episode ends when you reach the goal, die, or run out of key presses." if version < 2 else
+            "The episode ends when you reach the goal, die, run out of key presses, or run out of turns.")
     return f"""# NetHack
 
 A game of NetHack is running on this machine. You play it only with the `nh` command.
@@ -114,7 +124,7 @@ A game of NetHack is running on this machine. You play it only with the `nh` com
 - `nh` shows the screen, the last game message and your inventory.
 - `nh <key> [<key> ...]` presses keys in order, then shows the screen.
   One key per argument. Example: `nh l l j` moves east, east, south.
-  Write ESC and ENTER as words: `nh ESC`.
+  Write ESC and ENTER as words: `nh ESC`.{quote}
 - `nh help` lists every allowed key.
 - When the game asks a question (for example `What do you want to eat? [g or ?*]`,
   `In what direction?`, `[yn]`), answer with the next key.
@@ -122,21 +132,23 @@ A game of NetHack is running on this machine. You play it only with the `nh` com
 {LEGEND}
 
 ## Rules
-- You have {budget} key presses in total. Keys the game does not accept still count.
+- You have {budget} key presses in total. Keys the game does not accept still count.{turns}
 - There is no undo, and the game cannot be restarted.
-- The episode ends when you reach the goal, die, or run out of key presses.
+- {ends}
 {hint_md}"""
 
 
-def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = None) -> str:
+def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = None,
+              version: int = 1, max_turns: int | None = None, budget: int | None = None) -> str:
     image_line = f'docker_image = "{image}"\n        ' if image else ""
+    turns_line = f"\n        max_turns = {max_turns}" if max_turns is not None else ""
     return textwrap.dedent(f"""\
         schema_version = "1.4"
         artifacts = ["/var/lib/nh/keys.jsonl"]
 
         [task]
         name = "nethack-tasks/{name}"
-        version = "1.0.0"
+        version = "{version}.0.0"
         description = {json.dumps(task.skill)}
         authors = []
         keywords = ["nethack", "minihack", "{task.split}", "{task.tier}"]
@@ -149,6 +161,8 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
         difficulty = "{task.tier}"
         skills = {json.dumps(list(REAL_SKILLS[task.name]))}
         hint_level = {hint_level}
+        task_version = {version}
+        key_budget = {budget}{turns_line}
         env_id = "{task.env_id}"
         skill = {json.dumps(task.skill)}
         evidence = {json.dumps(task.evidence_text)}
@@ -175,8 +189,8 @@ def task_toml(task, seed: int, hint_level: int, name: str, image: str | None = N
 
 def write_task(out: Path, task_name: str, seed: int, hint_level: int,
                image_prefix: str | None = None, base: str | None = None,
-               solution: list[str] | None = None) -> Path:
-    task = TASKS[task_name]
+               solution: list[str] | None = None, version: int = 1, max_turns: int = 150) -> Path:
+    task = get_task(task_name, version)
     name = f"{task_name}-s{seed}" + (f"-h{hint_level}" if hint_level else "")
     d = out / name
     if d.exists():
@@ -187,11 +201,12 @@ def write_task(out: Path, task_name: str, seed: int, hint_level: int,
     env = TaskEnv(task)
     budget = env.max_steps
     env.close()
-    cfg = json.dumps({"task": task_name, "seed": seed}) + "\n"
+    cfg = json.dumps({"task": task_name, "seed": seed, "version": version}) + "\n"
 
     image = f"{image_prefix}{name}".lower() if image_prefix else None
-    (d / "task.toml").write_text(task_toml(task, seed, hint_level, name, image))
-    (d / "instruction.md").write_text(instruction(task, budget, hint_level))
+    (d / "task.toml").write_text(task_toml(task, seed, hint_level, name, image, version,
+                                            max_turns if version >= 2 else None, budget))
+    (d / "instruction.md").write_text(instruction(task, budget, hint_level, version, max_turns))
     (d / "environment" / "Dockerfile").write_text(DOCKERFILE)
     (d / "environment" / "entrypoint.sh").write_text(ENTRYPOINT_SH)
     (d / "environment" / "nh.py").write_text(NH_PY)
@@ -229,6 +244,11 @@ def main() -> int:
     p.add_argument("--image-prefix", help="build each task image locally as <prefix><task>-s<seed> "
                    "and set it as docker_image in task.toml (e.g. nh-local/)")
     p.add_argument("--base", help="base image for --image-prefix builds (default python:3.13-slim)")
+    p.add_argument("--task-version", type=int, default=LATEST_VERSION,
+                   help="1 = original tasks; 2 = bigger river budget, matched corridor hint, "
+                   "turn limit and key quoting in the instruction (tasks.py V2_CHANGES)")
+    p.add_argument("--max-turns", type=int, default=150,
+                   help="agent turn limit written into v2 instructions; run with the same value")
     p.add_argument("--keep-unsolved", action="store_true",
                    help="also export seeds the oracle cannot solve (default: skip them)")
     a = p.parse_args()
@@ -240,9 +260,10 @@ def main() -> int:
         # "Verified solvable": keep only seeds the oracle beats (pass AND evidence).
         while kept < count and tried < count * 5:
             tried += 1
-            keys = oracle_solve(t, s)
+            keys = oracle_solve(t, s, version=a.task_version)
             if keys or a.keep_unsolved:
-                d = write_task(a.out, t, s, a.hint_level, a.image_prefix, a.base, keys)
+                d = write_task(a.out, t, s, a.hint_level, a.image_prefix, a.base, keys,
+                               a.task_version, a.max_turns)
                 kept += 1
                 print(d, "(+oracle)" if keys else "(no oracle solution)")
             s += 1

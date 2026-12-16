@@ -23,7 +23,7 @@ import numpy as np
 from nle import nethack as nh
 
 from .env import TaskEnv
-from .tasks import TASKS
+from .tasks import TASKS, get_task
 
 DIRS = {(-1, 0): "k", (1, 0): "j", (0, -1): "h", (0, 1): "l",
         (-1, -1): "y", (-1, 1): "u", (1, -1): "b", (1, 1): "n"}
@@ -662,8 +662,8 @@ ORACLES = {
 }
 
 
-def play(task: str, seed: int, attempt: int = 0, verbose: bool = False):
-    env = TaskEnv(TASKS[task])
+def play(task: str, seed: int, attempt: int = 0, verbose: bool = False, version: int = 1):
+    env = TaskEnv(get_task(task, version))
     env.reset(seed)
     agent = ORACLES[task](seed * 100 + attempt)
     agent.attempt = attempt
@@ -682,9 +682,9 @@ def play(task: str, seed: int, attempt: int = 0, verbose: bool = False):
     return ok, keys, result
 
 
-def solve(task: str, seed: int, attempts: int = 8):
+def solve(task: str, seed: int, attempts: int = 8, version: int = 1):
     for a in range(attempts):
-        ok, keys, _ = play(task, seed, a)
+        ok, keys, _ = play(task, seed, a, version=version)
         if ok:
             return keys
     return None

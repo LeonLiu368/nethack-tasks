@@ -21,8 +21,8 @@ from pathlib import Path
 from .engine import load_keys, replay
 
 
-def score(task: str, seed: int, keys: list[str]) -> dict:
-    env, result, used = replay(task, seed, keys)
+def score(task: str, seed: int, keys: list[str], version: int = 1) -> dict:
+    env, result, used = replay(task, seed, keys, version)
     passed = bool(result and result.passed)
     evidence = bool(env.evidence()) if env.task.evidence is not None else passed
     return {
@@ -33,6 +33,7 @@ def score(task: str, seed: int, keys: list[str]) -> dict:
     }, {
         "task": task,
         "seed": seed,
+        "version": version,
         "end_status": result.end_status if result else "NO_KEYS",
         "keys": keys[:used],
         "evidence_check": env.task.evidence_text,
@@ -46,7 +47,7 @@ def main() -> int:
     p.add_argument("--out", type=Path, default=Path("/logs/verifier"))
     a = p.parse_args()
     cfg = json.loads(a.config.read_text())
-    rewards, details = score(cfg["task"], cfg["seed"], load_keys(a.keys))
+    rewards, details = score(cfg["task"], cfg["seed"], load_keys(a.keys), cfg.get("version", 1))
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "reward.json").write_text(json.dumps(rewards))
     (a.out / "details.json").write_text(json.dumps(details, indent=1))
