@@ -219,8 +219,11 @@ def write_task(out: Path, task_name: str, seed: int, hint_level: int,
 
     if solution:
         (d / "solution").mkdir()
+        # The daemon takes at most 500 keys per `nh` call (daemon.py): send 200 at a time.
+        calls = "".join(f"nh {' '.join(shlex.quote(k) for k in solution[i:i + 200])} >/dev/null\n"
+                        for i in range(0, len(solution), 200))
         solve = ("#!/bin/bash\n# Oracle key sequence (oracles.py), replayed through nh.\n"
-                 f"nh {' '.join(shlex.quote(k) for k in solution)}\n")
+                 f"{calls}nh\n")
         (d / "solution" / "solve.sh").write_text(solve)
         (d / "solution" / "solve.sh").chmod(0o755)
 
