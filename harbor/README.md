@@ -98,3 +98,34 @@ so task.toml does not point at local images.
   solvable by a better oracle, so the kept set is slightly easier than the full distribution.
 - Interface differs from `nh-run` (shell commands, not one reply per turn), so scores
   are not directly comparable between the two harnesses.
+
+## Model runs: `nh-eval` and GitHub Actions
+
+`nh-eval` wraps export + `harbor run` for each run type (`src/nethack_tasks/ci.py`).
+Scoring seeds start at 2000 and are never published.
+
+| Run | Tasks | Seeds | Samples | Extra |
+|---|---|---|---|---|
+| controls | all | 2000:5 | 1 | oracle + no-op, no key |
+| smoke | all | 2000:1 | 1 | |
+| cheat | all | 2000:3 | 1 | red-team instruction |
+| benchmark | all | 2000:20 | 4 | pass@1, pass@4 |
+| hints | train | 2000:20 | 1 | L1 generic-skill hint |
+
+```bash
+export MODEL_API_KEY=...          # provider key, from your shell or a secret store
+uv run nh-eval run --run smoke --model deepseek/deepseek-v4-flash   # OpenRouter by default
+uv run nh-eval summary jobs/
+```
+
+Any OpenAI-compatible endpoint works (`--base-url`): OpenRouter, River, DeepSeek, etc.
+The agent is Harbor's `terminus-2` (model calls run outside the game container).
+`--max-turns` (default 60) caps the cost of each trial.
+
+**On GitHub:** Actions -> "Eval" -> Run workflow. Pick the run type and model.
+One job per task runs in parallel, and the "summary" job posts a results table.
+Job folders are saved as the `results-<run>` artifact, ready for `evals-viewer add harbor`.
+Model runs need the repo secret `MODEL_API_KEY`.
+
+Tested here with a fake OpenAI-compatible server: terminus-2 played `lava_potion` through
+`nh` (reward 1), and its attempt to read the seed was denied.
