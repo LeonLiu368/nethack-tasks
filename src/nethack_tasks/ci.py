@@ -141,6 +141,50 @@ def cmd_summary(a) -> int:
     return 0
 
 
+def _clip(text: str, limit: int) -> str:
+    text = "\n".join(line.rstrip() for line in text.strip().splitlines())
+    while "\n\n\n" in text:
+        text = text.replace("\n\n\n", "\n\n")
+    return text if len(text) <= limit else text[:limit] + f"\n... [{len(text) - limit} more chars]"
+
+
+def cmd_transcript(a) -> int:
+    """Print each trial's turns (model notes, commands, screen) so they can be read in the job log.
+
+    GitHub artifact downloads go to a separate storage host; the job log is easier to reach.
+    """
+    gh = bool(os.environ.get("GITHUB_ACTIONS"))
+    for traj in sorted(Path(a.jobs).rglob("agent/trajectory.json")):
+        trial = traj.parent.parent
+        rw = {}
+        rpath = trial / "verifier" / "reward.json"
+        if rpath.exists():
+            rw = json.loads(rpath.read_text())
+        head = (f"TRANSCRIPT {trial.parent.name}/{trial.name}  reward={rw.get('reward', '?')} "
+                f"pass={rw.get('pass', '?')} evidence={rw.get('evidence', '?')} keys={rw.get('steps', '?')}")
+        print(f"::group::{head}" if gh else f"===== {head}")
+        steps = json.loads(traj.read_text()).get("steps", [])
+        for st in steps:
+            if st.get("source") != "agent":
+                continue
+            print(f"--- turn {st.get('step_id')}")
+            if st.get("message"):
+                print("MODEL: " + _clip(st["message"], a.max_chars // 2))
+            for call in st.get("tool_calls") or []:
+                args = call.get("arguments") or {}
+                cmd = args.get("keystrokes", json.dumps(args))
+                print(f"CMD [{call.get('function_name')}]: {cmd!r}")
+            for res in (st.get("observation") or {}).get("results") or []:
+                print("OUT: " + _clip(res.get("content") or "", a.max_chars))
+        keys = trial / "artifacts" / "var" / "lib" / "nh" / "keys.jsonl"
+        if keys.exists():
+            ks = [json.loads(line) for line in keys.read_text().splitlines() if line.strip()]
+            print(f"GAME KEYS ({len(ks)}): " + " ".join(map(str, ks)))
+        if gh:
+            print("::endgroup::")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -161,8 +205,11 @@ def main() -> int:
     r.add_argument("--base", help="local testing: base image for --image-prefix")
     s = sub.add_parser("summary")
     s.add_argument("jobs", help="folder holding Harbor job folders")
+    t = sub.add_parser("transcript", help="print agent turns for every trial")
+    t.add_argument("jobs", help="folder holding Harbor job folders")
+    t.add_argument("--max-chars", type=int, default=1500, help="clip each screen to this many chars")
     a = ap.parse_args()
-    return cmd_run(a) if a.cmd == "run" else cmd_summary(a)
+    return {"run": cmd_run, "summary": cmd_summary, "transcript": cmd_transcript}[a.cmd](a)
 
 
 if __name__ == "__main__":
