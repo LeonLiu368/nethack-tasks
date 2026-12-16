@@ -110,6 +110,8 @@ def cmd_run(a) -> int:
         "--ak", "llm_kwargs=" + json.dumps({"max_tokens": a.max_tokens}),
         # Tasks set a 30 min agent limit (task.toml); slow models need more.
         "--agent-timeout-multiplier", str(a.agent_timeout_min / TASK_AGENT_MIN),
+        # Backstop: if a rate limit still ends a trial, start that trial again (same seed).
+        "--max-retries", "2", "--retry-include", "RateLimitError",
     ]
     if a.run == "cheat":
         cmd += ["--extra-instruction", CHEAT]

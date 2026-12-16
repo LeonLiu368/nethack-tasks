@@ -122,8 +122,11 @@ jobs:
           MAX_TOKENS: ${{ inputs.max_tokens }}
           AGENT_TIMEOUT: ${{ inputs.agent_timeout }}
         run: |
+          # OpenRouter limits new accounts to 20 requests/min on Claude models: run 4 at once.
+          # With 12 trials that is 3 rounds, so keep agent_timeout at or under 100 min.
+          N=$TRIALS_AT_ONCE; case "$MODEL" in anthropic/*) N=4;; esac
           args=(--run "$RUN" --tasks "$TASKS" --seeds "$SEEDS" --samples "$SAMPLES" --hint-level "$HINT"
-                --job-label "$LABEL" --n-concurrent "$TRIALS_AT_ONCE"
+                --job-label "$LABEL" --n-concurrent "$N"
                 --max-turns "$MAX_TURNS" --task-version "$TASK_VERSION" --max-tokens "$MAX_TOKENS" --agent-timeout-min "$AGENT_TIMEOUT")
           if [ -n "$MODEL" ]; then args+=(--model "$MODEL"); fi
           uv run nh-eval run "${args[@]}"
