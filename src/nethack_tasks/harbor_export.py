@@ -115,6 +115,10 @@ def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns:
     turns = ("" if version < 2 else
              f"\n- You have {max_turns} turns. A turn is one reply from you, however many commands it runs.\n"
              "  After the last turn you are stopped, even if key presses are left.")
+    # v3: game prompts reach the agent (answer_prompts), including text prompts.
+    text = ("" if version < 3 else
+            "\n  If it asks for text, send the letters one per argument, then ENTER: `nh h e l l o ENTER`.\n"
+            "  ESC cancels a question.")
     ends = ("The episode ends when you reach the goal, die, or run out of key presses." if version < 2 else
             "The episode ends when you reach the goal, die, run out of key presses, or run out of turns.")
     return f"""# NetHack
@@ -131,7 +135,7 @@ A game of NetHack is running on this machine. You play it only with the `nh` com
   Write ESC and ENTER as words: `nh ESC`.{quote}
 - `nh help` lists every allowed key.
 - When the game asks a question (for example `What do you want to eat? [g or ?*]`,
-  `In what direction?`, `[yn]`), answer with the next key.
+  `In what direction?`, `[yn]`), answer with the next key.{text}
 
 {LEGEND}
 
