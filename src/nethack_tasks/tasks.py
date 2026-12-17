@@ -56,6 +56,10 @@ class Task:
     keyboard: str = "full"
     # "easy" = the original five; "hard" = a harder MiniHack variant of the same skill.
     tier: str = "easy"
+    # False (v1, v2): NLE auto-cancels most game questions ("What do you want to engrave
+    # with?", "Unlock it?") with ESC on 6 of 9 tasks, and every text prompt ("What do you
+    # want to write in the dust here?") on all tasks. True (v3): the agent answers them.
+    answer_prompts: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -238,7 +242,13 @@ TASKS: dict[str, Task] = {
 #   - instruction.md (harbor_export.py): states the agent turn limit and says to quote
 #     keys the shell treats as special (`;` `<` `#` ...).
 # ---------------------------------------------------------------------------
-LATEST_VERSION = 2
+#
+# Version 3 (Dec 17), found in v2 trajectories ("Never mind." in 17/33 key_door_hard and
+# 15/33 river_boulder_hard trials):
+#   - answer_prompts on every task: game questions and text prompts reach the agent instead
+#     of being cancelled, so tools (apply, engrave Elbereth, pray) work as the instruction says.
+# ---------------------------------------------------------------------------
+LATEST_VERSION = 3
 V2_CHANGES: dict[str, dict] = {
     "corridor_battle": {"hints": TASKS["corridor_battle"].hints[:2] + (
         ("Back into the corridor ('#') and stand one or two squares inside it. Press 's' to wait. When a "
@@ -260,11 +270,15 @@ V2_CHANGES: dict[str, dict] = {
 
 
 def get_task(name: str, version: int = 1) -> Task:
-    """The task as of a task version (1 = original, 2 = see V2_CHANGES)."""
-    if version not in (1, 2):
+    """The task as of a task version (1 = original, 2 = see V2_CHANGES, 3 = + answer_prompts)."""
+    if version not in (1, 2, 3):
         raise ValueError(f"unknown task version {version}")
     t = TASKS[name]
-    return replace(t, **V2_CHANGES[name]) if version >= 2 and name in V2_CHANGES else t
+    if version >= 2 and name in V2_CHANGES:
+        t = replace(t, **V2_CHANGES[name])
+    if version >= 3:
+        t = replace(t, answer_prompts=True)
+    return t
 
 
 # Real-world skills each task exercises (see SKILLS.md). Shown as a filter on evals-viewer.

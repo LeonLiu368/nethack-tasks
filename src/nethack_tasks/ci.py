@@ -5,7 +5,7 @@
   uv run nh-eval summary jobs/                                       # table of results
   uv run nh-eval plan --run smoke --models a,b --hint-levels 0,1     # GitHub job matrix
 
-Tasks are version 2 by default (tasks.py V2_CHANGES); --task-version 1 rebuilds the originals.
+Tasks are version 3 by default (tasks.py: V2_CHANGES, answer_prompts); --task-version 1 or 2 rebuilds older ones.
 
 Run types (seed ranges below). "all" = 9 tasks
 (5 easy + 4 hard); --tasks easy / hard / train / heldout / a,b,c narrows it:
@@ -273,7 +273,7 @@ def main() -> int:
                    help="override: hints shown (1 generic skill, 2 game terms, 3 exact steps)")
     r.add_argument("--max-turns", type=int, default=700,
                    help="agent turns per trial (cost cap); v2 instructions state it to the agent")
-    r.add_argument("--task-version", type=int, choices=[1, 2], default=2,
+    r.add_argument("--task-version", type=int, choices=[1, 2, 3], default=3,
                    help="1 = original tasks, 2 = current (tasks.py V2_CHANGES)")
     r.add_argument("--max-tokens", type=int, default=8192, help="output tokens per model call (cost cap)")
     r.add_argument("--agent-timeout-min", type=float, default=240.0,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import types
 import warnings
 from dataclasses import dataclass
 
@@ -23,6 +24,7 @@ def _bounded_keydoor_step(self, action: int):
 
     The original loops forever if the unlock fails and the door stays locked.
     """
+    macro = False
     if self.actions[action] == Command.APPLY:
         key_key = self.key_in_inventory("key")
         if key_key is not None:
@@ -31,6 +33,7 @@ def _bounded_keydoor_step(self, action: int):
                 self.nethack.step(Command.APPLY)
                 self.nethack.step(ord(key_key))
                 self.nethack.step(dir_key)
+                macro = True
                 obs, done = self.nethack.step(ord("y"))
                 obs, done = self._perform_known_steps(obs, done, exceptions=True)
                 for _ in range(20):
@@ -38,10 +41,36 @@ def _bounded_keydoor_step(self, action: int):
                     obs, done = self._perform_known_steps(obs, done, exceptions=True)
                     if done or self.get_object_direction("closed door", obs) is None:
                         break
+    if macro and getattr(self, "_answer_prompts", False):
+        # v3: MiniHack follows the macro with a second APPLY, whose item prompt v1/v2
+        # auto-cancelled. With prompts kept open it would swallow the next keys, so end the
+        # macro with ESC (no game time passes) instead.
+        action = self.actions.index(Command.ESC)
     return super(keyroom.MiniHackKeyDoor, self).step(action)
 
 
 keyroom.MiniHackKeyDoor.step = _bounded_keydoor_step
+
+ASCII_SPACE, ASCII_ESC = ord(" "), 27
+
+
+def _known_steps_answer_prompts(self, observation, done, exceptions=True):
+    """NLE's _perform_known_steps, minus the auto-cancel of questions and text prompts.
+
+    Still presses space through --More--. With exceptions=False (quitting) it cancels
+    everything, as NLE does.
+    """
+    while not done:
+        internal = observation[self._internal_index]
+        if internal[3]:  # xwaitforspace: --More--
+            observation, done = self.nethack.step(ASCII_SPACE)
+            continue
+        in_yn_function, in_getlin = internal[1], internal[2]
+        if (in_yn_function or in_getlin) and not exceptions:
+            observation, done = self.nethack.step(ASCII_ESC)
+            continue
+        break
+    return observation, done
 
 OBS_KEYS = ("tty_chars", "chars", "message", "inv_strs", "inv_letters", "blstats")
 
@@ -93,6 +122,10 @@ class TaskEnv:
             # Not via gym.make(max_episode_steps=...): gymnasium keeps that argument for its own
             # TimeLimit wrapper and NLE's internal limit stays at the env default.
             u._max_episode_steps = task.max_steps
+        if task.answer_prompts:
+            u._allow_all_yn_questions = True
+            u._answer_prompts = True
+            u._perform_known_steps = types.MethodType(_known_steps_answer_prompts, u)
         if task.keyboard == "full":
             # Set after construction: some MiniHack envs (lava, levitate) ignore actions=.
             u.actions = full_keyboard()
