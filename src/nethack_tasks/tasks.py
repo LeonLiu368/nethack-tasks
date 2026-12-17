@@ -66,6 +66,8 @@ class Task:
     blocked_commands: tuple[str, ...] = ()
     # Text edits to the MiniHack level file (.des), applied after the env is built.
     des_replace: tuple[tuple[str, str], ...] = ()
+    # Game messages (regex) that end the episode as a loss, with end status "WATER".
+    fail_messages: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +269,17 @@ _KEY_V3 = {
     # Pickup message is "g - a key." (unidentified) or "g - a skeleton key."
     "evidence": _msg(r"\b[a-zA-Z] - an? (skeleton )?key\b"),
 }
-V3_CHANGES: dict[str, dict] = {"key_door": _KEY_V3, "key_door_hard": _KEY_V3}
+#   - river_boulder(_hard): an agent that walks into the water crawls out on a random dry
+#     square next to it, sometimes the far bank (DeepSeek crossed that way, reward 0). The goal
+#     already said "You cannot swim"; now falling in ends the episode as a loss.
+_RIVER_V3 = {
+    "goal_text": ("Reach the down staircase '>'. Water '}' blocks the way. You cannot swim: "
+                  "if you fall into the water, the episode ends and you lose."),
+    "fail_messages": (r"fall into the water", r"crawl out of the water", r"Pheew", r"You sink",
+                      r"You swim"),
+}
+V3_CHANGES: dict[str, dict] = {"key_door": _KEY_V3, "key_door_hard": _KEY_V3,
+                               "river_boulder": _RIVER_V3, "river_boulder_hard": _RIVER_V3}
 V2_CHANGES: dict[str, dict] = {
     "corridor_battle": {"hints": TASKS["corridor_battle"].hints[:2] + (
         ("Back into the corridor ('#') and stand one or two squares inside it. Press 's' to wait. When a "
