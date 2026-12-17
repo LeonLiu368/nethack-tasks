@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import types
 import warnings
 from dataclasses import dataclass
@@ -116,8 +118,22 @@ class StepResult:
 class TaskEnv:
     def __init__(self, task: Task):
         self.task = task
-        self.env = gym.make(task.env_id, observation_keys=OBS_KEYS)
+        kw = {}
+        if task.character:
+            # MiniHack's key rooms read a misspelled "charachter" option and ignore "character".
+            kw["charachter" if "KeyRoom" in task.env_id else "character"] = task.character
+        self.env = gym.make(task.env_id, observation_keys=OBS_KEYS, **kw)
         u = self.env.unwrapped
+        if task.des_replace:
+            # MiniHack writes a generated level to <vardir>/mylevel.des; edit it and recompile.
+            path = os.path.join(u.nethack._vardir, "mylevel.des")
+            with open(path) as f:
+                des = f.read()
+            for old, new in task.des_replace:
+                if old not in des:
+                    raise RuntimeError(f"{task.name}: {old!r} not in the level file")
+                des = des.replace(old, new)
+            u.update(des)
         if task.max_steps is not None:
             # Not via gym.make(max_episode_steps=...): gymnasium keeps that argument for its own
             # TimeLimit wrapper and NLE's internal limit stays at the env default.
@@ -136,6 +152,7 @@ class TaskEnv:
         self.key_to_index = {chr(int(a)): i for i, a in enumerate(u.actions)}
         self.max_steps = u._max_episode_steps
         self.obs = None
+        self.note = ""  # harness notice shown with the next screen (v3 blocked commands)
         self.log = EpisodeLog()
         self.steps = 0
 
@@ -154,6 +171,19 @@ class TaskEnv:
         self.log.keys.append(key)
         self.steps += 1
         idx = self.key_to_index.get(SPECIAL_KEYS.get(key, key))
+        if key == "ENTER" and self.task.blocked_commands:
+            m = re.match(r"#\s*(\w+)", self._message())
+            if m and any(c.startswith(m.group(1).lower()) for c in self.task.blocked_commands):
+                # Refuse the extended command: cancel it, and say so. Counts as one key press.
+                # The first ESC only clears the typed text; the next closes the '#' prompt.
+                for _ in range(3):
+                    self.obs, _, term, trunc, info = self.env.step(self.key_to_index["\x1b"])
+                    if term or trunc or not self._message().startswith("#"):
+                        break
+                self._record()
+                self.note = f"#{m.group(1)} is not allowed in this task. It was cancelled."
+                self.log.messages.append(f"[harness] {self.note}")
+                return StepResult(bool(term or trunc), False, "TRUNCATED" if (term or trunc) else "RUNNING")
         if idx is None:
             # Invalid key: count it as a wasted turn so spamming bad keys is not free.
             truncated = self.steps >= self.max_steps
@@ -199,6 +229,7 @@ class TaskEnv:
         return (
             f"SCREEN (step {self.steps}/{self.max_steps}):\n{self.screen()}\n\n"
             f"MESSAGE: {self._message() or '(none)'}\n\n"
+            + (f"HARNESS: {self.note}\n\n" if self.note else "") +
             f"INVENTORY:\n{inv}"
         )
 

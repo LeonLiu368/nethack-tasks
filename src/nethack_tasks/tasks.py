@@ -60,6 +60,12 @@ class Task:
     # with?", "Unlock it?") with ESC on 6 of 9 tasks, and every text prompt ("What do you
     # want to write in the dust here?") on all tasks. True (v3): the agent answers them.
     answer_prompts: bool = False
+    # Starting character ("role-race-alignment-gender"); None = the MiniHack env's default.
+    character: str | None = None
+    # Extended commands the harness refuses (e.g. "kick"), like keys outside the keyboard.
+    blocked_commands: tuple[str, ...] = ()
+    # Text edits to the MiniHack level file (.des), applied after the env is built.
+    des_replace: tuple[tuple[str, str], ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -99,7 +105,7 @@ TASKS: dict[str, Task] = {
             # when you press 'a' next to the door with the key. So the skill tested is
             # "find key, carry it to the door, use it", not the full NetHack key dialog.
             evidence=_msg(r"- a key"),
-            evidence_text="key was picked up (door can only open via the key macro)",
+            evidence_text="key was picked up (v3: the key is the only way through the door)",
         ),
         Task(
             name="lava_potion",
@@ -177,7 +183,7 @@ TASKS: dict[str, Task] = {
                  "press 'a' to use the key, then find '>'."),
             ),
             evidence=_msg(r"- a key"),
-            evidence_text="key was picked up (door can only open via the key macro)",
+            evidence_text="key was picked up (v3: the key is the only way through the door)",
         ),
         Task(
             name="corridor_battle_hard",
@@ -247,8 +253,21 @@ TASKS: dict[str, Task] = {
 # 15/33 river_boulder_hard trials):
 #   - answer_prompts on every task: game questions and text prompts reach the agent instead
 #     of being cancelled, so tools (apply, engrave Elbereth, pray) work as the instruction says.
+#   - key_door(_hard): MiniHack starts every key room as a Rogue with a lock pick, and any role
+#     can #kick a door open. Opus 5.5 reached '>' that way on 3/3 v2 trials (reward 0, no key).
+#     Now: start as a Valkyrie (no lock pick, spells or wands) and refuse #kick, so the key is
+#     the only way through the door. The key loses its name: named "The Master Key of
+#     Thievery" it is the Rogue's quest artifact, which blasts (and here kills) other roles.
 # ---------------------------------------------------------------------------
 LATEST_VERSION = 3
+_KEY_V3 = {
+    "character": "val-hum-neu-fem",
+    "blocked_commands": ("kick",),
+    "des_replace": ((',name:"The Master Key of Thievery"', ""),),
+    # Pickup message is "g - a key." (unidentified) or "g - a skeleton key."
+    "evidence": _msg(r"\b[a-zA-Z] - an? (skeleton )?key\b"),
+}
+V3_CHANGES: dict[str, dict] = {"key_door": _KEY_V3, "key_door_hard": _KEY_V3}
 V2_CHANGES: dict[str, dict] = {
     "corridor_battle": {"hints": TASKS["corridor_battle"].hints[:2] + (
         ("Back into the corridor ('#') and stand one or two squares inside it. Press 's' to wait. When a "
@@ -277,7 +296,7 @@ def get_task(name: str, version: int = 1) -> Task:
     if version >= 2 and name in V2_CHANGES:
         t = replace(t, **V2_CHANGES[name])
     if version >= 3:
-        t = replace(t, answer_prompts=True)
+        t = replace(t, answer_prompts=True, **V3_CHANGES.get(name, {}))
     return t
 
 

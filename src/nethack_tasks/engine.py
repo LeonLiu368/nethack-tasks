@@ -92,6 +92,7 @@ def run_command(args: list[str]) -> tuple[int, str]:
                 return 1, (f"GAME OVER. {game_over_text(result)} No more keys are accepted.\n\n"
                            + env.render())
 
+            env.note = ""  # show only notes from this command's keys, not the replayed ones
             with open(keys_path, "a") as f:
                 for k in new:
                     result = env.step_key(k)
