@@ -31,6 +31,7 @@ KEYS_FILE = "keys.jsonl"
 END_TEXT = {
     "TASK_SUCCESSFUL": "You reached the goal.",
     "DEATH": "You died.",
+    "WATER": "You fell into the water.",
 }
 
 

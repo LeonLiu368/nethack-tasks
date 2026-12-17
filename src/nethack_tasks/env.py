@@ -194,6 +194,10 @@ class TaskEnv:
         status = info.get("end_status")
         status_name = getattr(status, "name", str(status))
         passed = status_name == "TASK_SUCCESSFUL"
+        if not passed and self.task.fail_messages:
+            msg = self._message()
+            if any(re.search(p, msg) for p in self.task.fail_messages):
+                return StepResult(True, False, "WATER")  # v3 river: falling in loses
         return StepResult(bool(term or trunc), passed, status_name)
 
     def evidence(self) -> bool | None:
