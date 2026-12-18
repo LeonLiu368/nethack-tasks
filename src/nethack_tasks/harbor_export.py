@@ -118,7 +118,8 @@ def instruction(task, budget: int, hint_level: int, version: int = 1, max_turns:
     # v3: game prompts reach the agent (answer_prompts), including text prompts.
     text = ("" if version < 3 else
             "\n  If it asks for text, send the letters one per argument, then ENTER: `nh h e l l o ENTER`.\n"
-            "  ESC cancels a question.")
+            "  A menu (it ends with `(end)`) waits for you: pick lines by their letter, then ENTER.\n"
+            "  ESC cancels a question or closes a menu.")
     ends = ("The episode ends when you reach the goal, die, or run out of key presses." if version < 2 else
             "The episode ends when you reach the goal, die, run out of key presses, or run out of turns.")
     return f"""# NetHack

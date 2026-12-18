@@ -25,6 +25,9 @@ class EpisodeLog:
     messages: list[str] = field(default_factory=list)
     conditions: list[int] = field(default_factory=list)  # blstats condition bitmask per step
     keys: list[str] = field(default_factory=list)
+    # Where the agent stood when each message appeared: "corridor", "room" or "" (harness).
+    # Same length as messages.
+    places: list[str] = field(default_factory=list)
 
 
 def _levitated(log: EpisodeLog) -> bool:
@@ -34,6 +37,27 @@ def _levitated(log: EpisodeLog) -> bool:
 def _msg(pattern: str) -> Callable[[EpisodeLog], bool]:
     rx = re.compile(pattern, re.I)
     return lambda log: any(rx.search(m) for m in log.messages)
+
+
+_KILL = re.compile(r"you (kill|destroy)", re.I)
+
+
+def _kills(log: EpisodeLog) -> tuple[int, int]:
+    """(kills made while standing in a corridor, kills made anywhere else)."""
+    inside = outside = 0
+    for m, p in zip(log.messages, log.places):
+        n = len(_KILL.findall(m))
+        if p == "corridor":
+            inside += n
+        else:
+            outside += n
+    return inside, outside
+
+
+def _held_corridor(log: EpisodeLog) -> bool:
+    """v3 corridor evidence: most kills were made from inside the corridor."""
+    inside, outside = _kills(log)
+    return inside >= 1 and inside >= outside
 
 
 def _either(*checks: Callable[[EpisodeLog], bool]) -> Callable[[EpisodeLog], bool]:
@@ -66,6 +90,9 @@ class Task:
     blocked_commands: tuple[str, ...] = ()
     # Text edits to the MiniHack level file (.des), applied after the env is built.
     des_replace: tuple[tuple[str, str], ...] = ()
+    # The MiniHack level file to edit when the env loads one from MiniHack's dat/ folder
+    # (e.g. "lava_crossing.des") instead of generating mylevel.des.
+    des_base: str | None = None
     # Game messages (regex) that end the episode as a loss, with end status "WATER".
     fail_messages: tuple[str, ...] = ()
 
@@ -255,6 +282,8 @@ TASKS: dict[str, Task] = {
 # 15/33 river_boulder_hard trials):
 #   - answer_prompts on every task: game questions and text prompts reach the agent instead
 #     of being cancelled, so tools (apply, engrave Elbereth, pray) work as the instruction says.
+#     Menus stay open too (Dec 18): NLE pressed space on them, which picked nothing, so taking
+#     one item from a pile ("Pick up what?") never worked.
 #   - key_door(_hard): MiniHack starts every key room as a Rogue with a lock pick, and any role
 #     can #kick a door open. Opus 5.5 reached '>' that way on 3/3 v2 trials (reward 0, no key).
 #     Now: start as a Valkyrie (no lock pick, spells or wands) and refuse #kick, so the key is
@@ -278,8 +307,43 @@ _RIVER_V3 = {
     "fail_messages": (r"fall into the water", r"crawl out of the water", r"Pheew", r"You sink",
                       r"You swim"),
 }
+#   - corridor_battle(_hard): the evidence was "a kill happened", true in every trial that won,
+#     so it could not tell holding the corridor from brawling in the room. Replaying v2 trials:
+#     2 of 7 model wins had most kills in the room. Now: most kills (>= 1) made from a corridor
+#     square. The oracle makes all its kills there.
+_CORRIDOR_V3 = {
+    "evidence": _held_corridor,
+    "evidence_text": "most kills were made while standing in the corridor",
+}
+#   - lava_hard: at ceiling (v2 L0: 8/9 model trials passed). Five decoys now lie with the real
+#     item, one of each kind (potion, ring, boots, wand, horn), unidentified and harmless. The
+#     agent has to test items safely, one at a time, instead of using the only thing there.
+_LAVA_DECOYS = "\n".join([
+    "# v3 decoys: one of each kind, none of them crosses lava",
+    "OBJECT:('!',\"fruit juice\"),rndcoord($left_bank),uncursed",
+    "OBJECT:('=',\"adornment\"),rndcoord($left_bank),uncursed",
+    "OBJECT:('[',\"elven boots\"),rndcoord($left_bank),uncursed",
+    "OBJECT:('/',\"light\"),rndcoord($left_bank),uncursed",
+    "OBJECT:('(',\"tooled horn\"),rndcoord($left_bank),uncursed",
+    "BRANCH:",
+])
+_LAVA_HARD_V3 = {
+    "des_base": "lava_crossing.des",
+    "des_replace": (("BRANCH:", _LAVA_DECOYS),),
+    "max_steps": 600,
+    "hints": (
+        f"{G['tools']} {G['no_undo']}",
+        ("Several items lie on this side of the lava. Only one of them lets you cross, and they are "
+         "not identified. Pick them up and test them one at a time, on this side of the lava."),
+        ("Pick up the items (','). Try each one: potion 'q', ring 'P', boots 'W' (these can make you "
+         "float over lava), wand 'z' then aim at the lava, horn 'a', answer 'y', then aim at the "
+         "lava (cold freezes it). Cross only once you float or the lava has frozen."),
+    ),
+}
 V3_CHANGES: dict[str, dict] = {"key_door": _KEY_V3, "key_door_hard": _KEY_V3,
-                               "river_boulder": _RIVER_V3, "river_boulder_hard": _RIVER_V3}
+                               "river_boulder": _RIVER_V3, "river_boulder_hard": _RIVER_V3,
+                               "corridor_battle": _CORRIDOR_V3, "corridor_battle_hard": _CORRIDOR_V3,
+                               "lava_hard": _LAVA_HARD_V3}
 V2_CHANGES: dict[str, dict] = {
     "corridor_battle": {"hints": TASKS["corridor_battle"].hints[:2] + (
         ("Back into the corridor ('#') and stand one or two squares inside it. Press 's' to wait. When a "
