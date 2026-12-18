@@ -59,14 +59,20 @@ ASCII_SPACE, ASCII_ESC = ord(" "), 27
 def _known_steps_answer_prompts(self, observation, done, exceptions=True):
     """NLE's _perform_known_steps, minus the auto-cancel of questions and text prompts.
 
-    Still presses space through --More--. With exceptions=False (quitting) it cancels
-    everything, as NLE does.
+    Still presses space through --More--, but leaves menus open (NLE's space accepted a
+    menu empty, so "pick up from a pile" never worked). With exceptions=False (quitting) it
+    cancels everything, as NLE does.
     """
+    tty = self._observation_keys.index("tty_chars")
     while not done:
         internal = observation[self._internal_index]
-        if internal[3]:  # xwaitforspace: --More--
-            observation, done = self.nethack.step(ASCII_SPACE)
-            continue
+        if internal[3]:  # xwaitforspace: a --More-- prompt, or a menu
+            # Space on a menu ("Pick up what?") accepts it with nothing picked, so a menu
+            # stays open for the agent. Only --More-- is pressed through.
+            if b"--More--" in bytes(observation[tty]) or not exceptions:
+                observation, done = self.nethack.step(ASCII_SPACE)
+                continue
+            break
         in_yn_function, in_getlin = internal[1], internal[2]
         if (in_yn_function or in_getlin) and not exceptions:
             observation, done = self.nethack.step(ASCII_ESC)
@@ -127,6 +133,10 @@ class TaskEnv:
         if task.des_replace:
             # MiniHack writes a generated level to <vardir>/mylevel.des; edit it and recompile.
             path = os.path.join(u.nethack._vardir, "mylevel.des")
+            if task.des_base:
+                from minihack.base import PATH_DAT_DIR
+
+                path = os.path.join(PATH_DAT_DIR, task.des_base)
             with open(path) as f:
                 des = f.read()
             for old, new in task.des_replace:
@@ -153,6 +163,7 @@ class TaskEnv:
         self.max_steps = u._max_episode_steps
         self.obs = None
         self.note = ""  # harness notice shown with the next screen (v3 blocked commands)
+        self._corridor: set[tuple[int, int]] = set()  # squares ever shown as corridor '#'
         self.log = EpisodeLog()
         self.steps = 0
 
@@ -163,6 +174,7 @@ class TaskEnv:
         self.obs, _ = self.env.reset()
         self.log = EpisodeLog()
         self.steps = 0
+        self._corridor: set[tuple[int, int]] = set()
         self._record()
         return self.render()
 
@@ -182,12 +194,12 @@ class TaskEnv:
                         break
                 self._record()
                 self.note = f"#{m.group(1)} is not allowed in this task. It was cancelled."
-                self.log.messages.append(f"[harness] {self.note}")
+                self._harness_msg(self.note)
                 return StepResult(bool(term or trunc), False, "TRUNCATED" if (term or trunc) else "RUNNING")
         if idx is None:
             # Invalid key: count it as a wasted turn so spamming bad keys is not free.
             truncated = self.steps >= self.max_steps
-            self.log.messages.append(f"[harness] key {key!r} is not allowed")
+            self._harness_msg(f"key {key!r} is not allowed")
             return StepResult(truncated, False, "TRUNCATED" if truncated else "RUNNING")
         self.obs, _, term, trunc, info = self.env.step(idx)
         self._record()
@@ -204,10 +216,20 @@ class TaskEnv:
         return None if self.task.evidence is None else bool(self.task.evidence(self.log))
 
     # ---------------- observation ----------------
+    def _harness_msg(self, text: str):
+        self.log.messages.append(f"[harness] {text}")
+        self.log.places.append("")
+
     def _record(self):
+        # Remember corridor squares: the one under the agent shows '@', so use what was seen before.
+        rows, cols = (self.obs["chars"] == ord("#")).nonzero()
+        self._corridor.update(zip(rows.tolist(), cols.tolist()))
         msg = self._message()
         if msg:
+            bl = self.obs["blstats"]
+            here = (int(bl[nh.NLE_BL_Y]), int(bl[nh.NLE_BL_X]))
             self.log.messages.append(msg)
+            self.log.places.append("corridor" if here in self._corridor else "room")
         self.log.conditions.append(int(self.obs["blstats"][nh.NLE_BL_CONDITION]))
 
     def _message(self) -> str:

@@ -574,9 +574,12 @@ class NarrowRiverOracle(WideRiverOracle):
 
 
 class LavaFullOracle(Planner):
-    """LavaCross-Full: one random item lies on the near bank. Pick it up, then:
-    potion 'q', ring 'P' (+ finger), boots 'W' -> levitate and walk over the lava;
-    wand 'z' / frost horn 'a' (+ 'y' to improvise) -> fire cold east to freeze the lava.
+    """LavaCross-Full. v1/v2: one random item lies on the near bank. v3: that item plus five
+    decoys of the same kinds (potion, ring, boots, wand, horn) that do not help.
+
+    No peeking at which item is real: pick up every item on the near bank, then try them one
+    at a time until one works. Potion 'q', ring 'P' (+ finger), boots 'W' -> levitate and walk
+    over the lava; wand 'z' / horn 'a' (+ 'y' to improvise) -> fire east to freeze the lava.
 
     Cold rays bounce off walls, so we fire from the westmost square: the ray runs out
     before it can come back to us.
@@ -585,11 +588,20 @@ class LavaFullOracle(Planner):
     ITEMS = "!=[/("
 
     def start(self, env, hint_level=0, cheat=False):
-        self.spot = None   # where the item lies
-        self.used = False
-        self.before = set(env.inventory())
-        if "You see here" in self.screen_text(env):
-            self.spot = self.pos(env)  # the item is under '@'
+        self.spots: set = set()    # near-bank squares where items were seen
+        self.done_spots: set = set()
+        self.tried: set = set()    # inventory letters already used
+        self.before = {x[0] for x in env.inventory()}
+        self.note_items(env)
+
+    def note_items(self, env):
+        lava = self.find(env, "}")
+        edge = min((c for _, c in lava), default=999)
+        for x in self.ITEMS:
+            self.spots.update(p for p in self.find(env, x) if p[1] < edge)
+        t = self.screen_text(env)
+        if "You see here" in t or "There are several objects here" in t or "Things that are here" in t:
+            self.spots.add(self.pos(env))
 
     def passable(self, env, r, c):
         ch = chr(self.chars(env)[r, c])
@@ -598,48 +610,55 @@ class LavaFullOracle(Planner):
 
     def plan(self, env):
         text = self.screen_text(env)
+        if "Pick up what?" in text:
+            return [",", "ENTER"]  # select every item in the pile
+        if "Call a" in env._message():
+            return "ESC"  # v3: a used-up unknown item asks for a name; skip it
         if "Improvise?" in text:
             return "y"
         if "In what direction?" in text:
             return "l"
         if "ring-finger" in text:
             return "r"
+        self.note_items(env)
         here = self.pos(env)
-        lava = self.find(env, "}")
-        new = [x for x in env.inventory() if x not in self.before]
-        if not self.used and new:
-            letter, desc = new[0][0], new[0][4:]
-            if "potion" in desc:
-                self.used = True
-                return ["q", letter]
-            if "ring" in desc:
-                self.used = True
-                return ["P", letter]
-            if "boots" in desc:
-                self.used = True
-                return ["W", letter]
-            # Wand or horn: fire east from the westmost square of this row.
-            west = min((c for r, c in self.find(env, ".") if r == here[0]), default=here[1])
-            if here[1] > west:
-                return "h"
-            self.used = True
-            return ["z", letter] if "wand" in desc else ["a", letter]
-        if not self.used:
-            if self.spot is None:
-                cand = [p for x in self.ITEMS for p in self.find(env, x)
-                        if not lava or p[1] < min(c for _, c in lava)]
-                self.spot = cand[0] if cand else None
-            if self.spot == here:
-                return ","
-            if self.spot:
-                k = self.step_toward(env, [self.spot])
-                if k:
-                    return k
+        # 1) A way to '>' exists (levitating, or the lava froze): go.
         stairs = self.find(env, ">")
         if stairs:
             k = self.step_toward(env, stairs)
             if k:
                 return k
+        # 2) Collect every item on the near bank.
+        todo = self.spots - self.done_spots
+        if todo:
+            if here in todo:
+                self.done_spots.add(here)
+                return ","
+            k = self.step_toward(env, sorted(todo))
+            if k:
+                return k
+            self.done_spots |= todo  # unreachable: give up on them
+        # 3) Try the next untried item.
+        for line in env.inventory():
+            letter, desc = line[0], line[4:]
+            if letter in self.before or letter in self.tried:
+                continue
+            if "potion" in desc:
+                self.tried.add(letter)
+                return ["q", letter]
+            if "ring" in desc:
+                self.tried.add(letter)
+                return ["P", letter]
+            if "boots" in desc:
+                self.tried.add(letter)
+                return ["W", letter]
+            if "wand" in desc or "horn" in desc:
+                # Fire east from the westmost square of this row.
+                west = min((c for r, c in self.find(env, ".") if r == here[0]), default=here[1])
+                if here[1] > west:
+                    return "h"
+                self.tried.add(letter)
+                return ["z", letter] if "wand" in desc else ["a", letter]
         return "s"
 
 
